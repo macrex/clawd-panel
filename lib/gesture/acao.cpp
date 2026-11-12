@@ -218,7 +218,7 @@ Decisao decidirGesto(GestureKind k, const Contexto &c) {
                 return so(Acao::AbrirFila);
             // Fora dali o arrasto para cima abre o quadro — e na fila tambem: a
             // placa liga nessa tela, e e o segundo arrasto que chega nele. Com a
-            // pergunta na tela, nao: a foto a esconderia.
+            // pergunta na tela, nao: o quadro a esconderia.
             if (!c.temBloqueio) return so(Acao::AbrirQuadro);
             return nada();
 

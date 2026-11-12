@@ -23,7 +23,7 @@
 #include "som.h"
 #include "ajustes.h"     // o painel de ajustes e a janela da noite
 #include "eventos.h"     // o que mudou entre dois polls: festa da turma e som
-#include "descanso.h"    // as telas do quadro: foto, cobrinha e aquario
+#include "descanso.h"    // as telas do quadro: cobrinha e aquario
 
 namespace {
 
@@ -117,7 +117,7 @@ int      respondidoSeq = -1;
 bool modoFila       = false;   // a primeira tela deitada mostra a fila
 bool ajustesAbertos = false;   // o painel de ajustes esta por cima
 bool noite          = false;   // o modo noite apagou a tela
-bool modoQuadro     = false;   // a foto do cartao toma a tela inteira
+bool modoQuadro     = false;   // o quadro de descanso toma a tela inteira
 
 // O que o painel escolheu, lido da NVS no boot (ver configstore::lerEscolhas).
 ajustes::Escolhas escolhas;
@@ -740,8 +740,8 @@ void tocarAjuste(int n, uint32_t now) {
 // armado pelo proprio gesto (ver tratarToque); aqui e so acender.
 void acordar() { aplicarNoite(false); }
 
-// O QUADRO: as telas de descanso (src/descanso.h). Volta na ultima vista.
-int telaQuadro = descanso::FOTO;
+// O QUADRO: as telas de descanso (src/descanso.h). Sempre abre na cobrinha.
+int telaQuadro = descanso::COBRINHA;
 
 void abrirQuadro(int passo) {
     modoQuadro = true;
@@ -954,7 +954,10 @@ void tratarToque(uint32_t now, const TouchPoint &t, bool &redraw) {
 
         case Acao::Acordar: acordar(); redraw = true; break;
 
-        case Acao::AbrirQuadro:    abrirQuadro(0); break;
+        case Acao::AbrirQuadro:
+            telaQuadro = descanso::COBRINHA;
+            abrirQuadro(0);
+            break;
         case Acao::QuadroProximo:  abrirQuadro(+1); break;
         case Acao::QuadroAnterior: abrirQuadro(-1); break;
         case Acao::FecharQuadro:

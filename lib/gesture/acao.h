@@ -77,9 +77,9 @@ enum class Acao {
     // O MODO NOITE: a tela apagada consome o primeiro gesto so para acordar.
     Acordar,
 
-    // O QUADRO: telas de descanso em tela cheia, sem nada do painel (a foto do
-    // cartao, a cobrinha, o aquario). Arrastar para cima entra (onde o arrasto
-    // nao significa outra coisa); para o lado troca de tela; o resto sai.
+    // O QUADRO: telas de descanso em tela cheia, sem nada do painel (a cobrinha
+    // e o aquario). Arrastar para cima entra na cobrinha (onde o arrasto nao
+    // significa outra coisa); para o lado troca de tela; o resto sai.
     AbrirQuadro,
     FecharQuadro,
     QuadroProximo,
@@ -134,7 +134,7 @@ struct Contexto {
     bool noite            = false;   // modo noite com a tela apagada
     bool ajustesAbertos   = false;
     bool fila             = false;   // a primeira tela deitada mostra a fila
-    bool quadro           = false;   // a foto do quadro toma a tela
+    bool quadro           = false;   // o quadro toma a tela
     // O arrasto NASCEU no cabecalho (hit-test na origem do gesto, e nao no
     // ponto em que o dedo levantou).
     bool inicioNoCabecalho = false;

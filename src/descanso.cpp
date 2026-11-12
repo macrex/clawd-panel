@@ -4,8 +4,6 @@
 #include <math.h>
 #include <string.h>
 #include "display.h"
-#include "storage.h"
-#include "ui.h"
 #include "cobrinha.h"
 #include "aquario.h"
 #include "view_model.h"   // formatTurno: "45s", "12m05", "1h12"
@@ -41,26 +39,6 @@ uint32_t premioDesdeMs   = 0;   // 0 = jogando
 uint32_t perdeuDesdeMs   = 0;   // 0 = jogando
 int      partidaS        = 0;   // quanto a partida vencedora levou
 int      desdeAnteriorS  = -1;  // -1 = esta foi a primeira vitoria
-
-// A foto crua do cartao (RGB565, little-endian, ja no tamanho da tela — ver
-// tools/build_quadro.py), desenhada uma vez. Uma por orientacao, porque o
-// canvas gira o desenho mas nao o encaixe.
-void abrirFoto() {
-    const int w = display::telaW(), h = display::telaH();
-    const char *caminho = display::retrato() ? "/clawd/quadro.raw"
-                                             : "/clawd/quadro_deitado.raw";
-    size_t len = 0;
-    uint8_t *buf = storage::readFileToPsram(caminho, len);
-    if (!buf || len != (size_t)w * h * 2) {
-        // Fica no quadro mesmo assim: o aviso e a tela, e o proximo gesto sai.
-        ui::drawMessage("SEM FOTO", caminho);
-        free(buf);
-        return;
-    }
-    display::canvas()->draw16bitRGBBitmap(0, 0, (uint16_t *)buf, w, h);
-    free(buf);
-    display::flush();
-}
 
 // ---- A cobrinha ----
 
@@ -258,9 +236,6 @@ void abrir(int qual) {
             aquario::iniciar(cena, w, h, esp_random());
             pintarFundo();
             desenharAquario();
-            break;
-        default:
-            abrirFoto();
             break;
     }
 }
