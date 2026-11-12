@@ -204,6 +204,13 @@ void test_arrasto_vertical_ajustes_e_fila(void) {
     TEST_ASSERT_EQUAL(GestureKind::SwipeUp, g.kind);
     c.inicioNoCabecalho = g.y0 < 42;
     TEST_ASSERT_EQUAL(Acao::AbrirFila, decidirGesto(g.kind, c).acao);
+
+    // O segundo arrasto para cima, ja na fila, abre o quadro. Coordenadas do
+    // arrasto medido na placa em 23/10, que antes caia em Nada.
+    c.fila = true;
+    g = toque(det, 249, 307, 257, 48, 300);
+    TEST_ASSERT_EQUAL(GestureKind::SwipeUp, g.kind);
+    TEST_ASSERT_EQUAL(Acao::AbrirQuadro, decidirGesto(g.kind, c).acao);
 }
 
 // O release sem posicao: o gesto tem que sair com a ULTIMA posicao apoiada, e

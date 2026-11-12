@@ -797,6 +797,16 @@ class TestRodapePi(_ComRaiz):
                      self.resposta("deepseek-pro"))
         self.assertEqual(self.rodape()["model"], "Deepseek Pro")
 
+    def test_acha_o_modelo_pelo_caminho_da_sessao(self):
+        # O herdr passou a mandar `kind: "path"` para o Pi: o caminho inteiro
+        # do `.jsonl`, e nao o id. O id sai do nome do arquivo.
+        f = self._sessao(self.ID, self.troca("deepseek-flash"))
+        self._sessao("outra", self.troca("qwen3.6-coding"))
+        self.assertEqual(self.rodape(f)["model"], "Deepseek Flash")
+        # Caminho de fora da raiz nao e lido: so o id dele vale, e sem
+        # arquivo com esse id a resposta e a de sessao sem arquivo.
+        self.assertIsNone(self.rodape(r"C:\outro\2026_x.jsonl")["model"])
+
     def test_id_ausente_ou_com_curinga_e_vazio(self):
         # O id vai para dentro de um glob: `*` casaria qualquer sessao.
         self._sessao(self.ID, self.troca("deepseek-flash"))

@@ -57,6 +57,9 @@ server/capturas/
 sdcard/clawd/sonic_*.clw
 sdcard/clawd/sp_*.clw
 
+# A foto do quadro (tools/build_quadro.py): e de quem a escolhe, nunca do repo.
+sdcard/clawd/quadro*.raw
+
 # O blob de sprites da particao `assets`: artefato de build, e carrega a arte
 # que nao pode ser versionada (ver sdcard/clawd/sp_*.clw acima).
 assets.bin

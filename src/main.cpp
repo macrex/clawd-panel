@@ -23,6 +23,7 @@
 #include "som.h"
 #include "ajustes.h"     // o painel de ajustes e a janela da noite
 #include "eventos.h"     // o que mudou entre dois polls: festa da turma e som
+#include "descanso.h"    // as telas do quadro: foto, cobrinha e aquario
 
 namespace {
 
@@ -116,6 +117,7 @@ int      respondidoSeq = -1;
 bool modoFila       = false;   // a primeira tela deitada mostra a fila
 bool ajustesAbertos = false;   // o painel de ajustes esta por cima
 bool noite          = false;   // o modo noite apagou a tela
+bool modoQuadro     = false;   // a foto do cartao toma a tela inteira
 
 // O que o painel escolheu, lido da NVS no boot (ver configstore::lerEscolhas).
 ajustes::Escolhas escolhas;
@@ -650,6 +652,7 @@ void loop() {
     vigiarModos(now, redraw);
 
     animarClawd(now, t.pressed, redraw);
+    if (modoQuadro) descanso::tick(now, t.pressed);
 
     carregarOuSoltarOffline(now, redraw);
     desenhar(now, redraw);
@@ -737,6 +740,15 @@ void tocarAjuste(int n, uint32_t now) {
 // armado pelo proprio gesto (ver tratarToque); aqui e so acender.
 void acordar() { aplicarNoite(false); }
 
+// O QUADRO: as telas de descanso (src/descanso.h). Volta na ultima vista.
+int telaQuadro = descanso::FOTO;
+
+void abrirQuadro(int passo) {
+    modoQuadro = true;
+    telaQuadro = paginaVizinha(telaQuadro, descanso::TELAS, passo);
+    descanso::abrir(telaQuadro);
+}
+
 // Um evento de sessao: o som, e a tela da noite acesa para mostrar quem foi.
 // Qual som (e se algum) e decisao de lib/ajustes.
 void avisar(const Eventos &ev, uint32_t now) {
@@ -802,6 +814,7 @@ void tratarToque(uint32_t now, const TouchPoint &t, bool &redraw) {
     ctx.noite          = noite;
     ctx.ajustesAbertos = ajustesAbertos;
     ctx.fila           = modoFila;
+    ctx.quadro         = modoQuadro;
 
     if (g.kind != GestureKind::None) {
         ctx.noIconeCabecalho = ui::iconeCabecalhoAt(g.x, g.y);
@@ -940,6 +953,15 @@ void tratarToque(uint32_t now, const TouchPoint &t, bool &redraw) {
         case Acao::TocarAjuste: tocarAjuste(d.n, now); redraw = true; break;
 
         case Acao::Acordar: acordar(); redraw = true; break;
+
+        case Acao::AbrirQuadro:    abrirQuadro(0); break;
+        case Acao::QuadroProximo:  abrirQuadro(+1); break;
+        case Acao::QuadroAnterior: abrirQuadro(-1); break;
+        case Acao::FecharQuadro:
+            modoQuadro = false;
+            descanso::fechar();
+            redraw = true;
+            break;
     }
 
     // O toque que FECHOU o painel (fora dele, ou GIRAR e FOTO) nao pode abrir
@@ -1486,7 +1508,8 @@ void animarClawd(uint32_t now, bool dedoNaTela, bool &redraw) {
     // pintam direto no canvas, e pintariam por cima da tela preta ou do painel.
     // Os quadros inteiros que a animacao pede tambem param — a noite nao anima
     // nada, e com o painel aberto a pagina esta esmaecida por baixo dele.
-    if (redraw || !haveLast || modoTerminal || noite || ajustesAbertos) return;
+    if (redraw || !haveLast || modoTerminal || noite || ajustesAbertos ||
+        modoQuadro) return;
 
     // Nas paginas 3 e 4 o bicho ocupa a tela e o quadro custa um redesenho
     // inteiro (~64 ms), que cega o toque — por isso a animacao para
@@ -1625,6 +1648,8 @@ void carregarOuSoltarOffline(uint32_t now, bool &redraw) {
 
 // A tela, quando ha o que redesenhar.
 void desenhar(uint32_t now, bool redraw) {
+    // O quadro se desenha sozinho (descanso::tick); nada do painel pinta por cima.
+    if (modoQuadro) return;
     // A tela do terminal chega pela mesma tarefa de rede, em outra requisicao.
     if (modoTerminal) {
         TerminalTela nova;

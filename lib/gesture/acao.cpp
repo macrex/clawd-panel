@@ -184,6 +184,13 @@ Decisao decidirGesto(GestureKind k, const Contexto &c) {
     // agisse no escuro (abrir terminal, aprovar uma opcao) seria um toque dado
     // sem ver. O primeiro gesto so acende.
     if (c.noite) return so(Acao::Acordar);
+    // O quadro nao tem alvo nenhum: o arrasto de lado troca de tela, como as
+    // paginas, e qualquer outro gesto devolve o painel.
+    if (c.quadro) {
+        if (k == GestureKind::SwipeLeft)  return so(Acao::QuadroProximo);
+        if (k == GestureKind::SwipeRight) return so(Acao::QuadroAnterior);
+        return so(Acao::FecharQuadro);
+    }
     if (c.modoTerminal) return noTerminal(k, c);
     if (c.ajustesAbertos) return noPainel(k, c);
 
@@ -209,6 +216,10 @@ Decisao decidirGesto(GestureKind k, const Contexto &c) {
         case GestureKind::SwipeUp:
             if (!c.fila && !c.retrato && c.page == 0 && !c.temBloqueio)
                 return so(Acao::AbrirFila);
+            // Fora dali o arrasto para cima abre o quadro — e na fila tambem: a
+            // placa liga nessa tela, e e o segundo arrasto que chega nele. Com a
+            // pergunta na tela, nao: a foto a esconderia.
+            if (!c.temBloqueio) return so(Acao::AbrirQuadro);
             return nada();
 
         case GestureKind::DoubleTap: return duploToque(c);

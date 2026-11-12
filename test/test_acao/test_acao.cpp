@@ -340,13 +340,37 @@ void test_em_pe_o_swipe_alcanca_a_quinta_pagina(void) {
 }
 
 // Gesto que o painel nao usa nunca vira acao: fora da primeira tela deitada e
-// longe do cabecalho, o arrasto vertical nao significa nada.
+// longe do cabecalho, o arrasto para baixo nao significa nada.
 void test_gesto_nenhum_nao_faz_nada(void) {
     Contexto c = base();
     TEST_ASSERT_EQUAL(Acao::Nada, act(GestureKind::None, c));
     c.page = 2;
-    TEST_ASSERT_EQUAL(Acao::Nada, act(GestureKind::SwipeUp, c));
     TEST_ASSERT_EQUAL(Acao::Nada, act(GestureKind::SwipeDown, c));
+}
+
+// ---- O quadro ----
+
+void test_arrastar_para_cima_fora_da_fila_abre_o_quadro(void) {
+    Contexto c = base();
+    c.page = 2;
+    TEST_ASSERT_EQUAL(Acao::AbrirQuadro, act(GestureKind::SwipeUp, c));
+    c.page = 0;
+    c.retrato = true;
+    TEST_ASSERT_EQUAL(Acao::AbrirQuadro, act(GestureKind::SwipeUp, c));
+    c.temBloqueio = true;             // a pergunta esta por cima
+    TEST_ASSERT_EQUAL(Acao::Nada, act(GestureKind::SwipeUp, c));
+}
+
+void test_no_quadro_o_lado_troca_e_o_resto_fecha(void) {
+    Contexto c = base();
+    c.quadro = true;
+    c.noIconeCabecalho = true;        // nem o giro passa na frente
+    TEST_ASSERT_EQUAL(Acao::FecharQuadro, act(GestureKind::Tap, c));
+    TEST_ASSERT_EQUAL(Acao::FecharQuadro, act(GestureKind::DoubleTap, c));
+    TEST_ASSERT_EQUAL(Acao::FecharQuadro, act(GestureKind::SwipeUp, c));
+    TEST_ASSERT_EQUAL(Acao::QuadroProximo, act(GestureKind::SwipeLeft, c));
+    TEST_ASSERT_EQUAL(Acao::QuadroAnterior, act(GestureKind::SwipeRight, c));
+    TEST_ASSERT_EQUAL(Acao::Nada, act(GestureKind::None, c));
 }
 
 // ---- A fila de atencao ----
@@ -356,16 +380,16 @@ void test_arrastar_para_cima_abre_a_fila_so_na_primeira_deitada(void) {
     TEST_ASSERT_EQUAL(Acao::AbrirFila, act(GestureKind::SwipeUp, c));
 
     c.retrato = true;                 // em pe a fila nao existe
-    TEST_ASSERT_EQUAL(Acao::Nada, act(GestureKind::SwipeUp, c));
+    TEST_ASSERT_EQUAL(Acao::AbrirQuadro, act(GestureKind::SwipeUp, c));
     c.retrato = false;
     c.page = 1;                       // nem na principal
-    TEST_ASSERT_EQUAL(Acao::Nada, act(GestureKind::SwipeUp, c));
+    TEST_ASSERT_EQUAL(Acao::AbrirQuadro, act(GestureKind::SwipeUp, c));
     c.page = 0;
     c.temBloqueio = true;             // a pergunta esta por cima
     TEST_ASSERT_EQUAL(Acao::Nada, act(GestureKind::SwipeUp, c));
     c.temBloqueio = false;
-    c.fila = true;                    // ja esta nela
-    TEST_ASSERT_EQUAL(Acao::Nada, act(GestureKind::SwipeUp, c));
+    c.fila = true;                    // ja esta nela: o segundo arrasto abre o quadro
+    TEST_ASSERT_EQUAL(Acao::AbrirQuadro, act(GestureKind::SwipeUp, c));
 }
 
 void test_arrastar_para_baixo_volta_da_fila(void) {
@@ -619,5 +643,7 @@ int main(int, char **) {
     RUN_TEST(test_arrasto_do_cabecalho_abre_os_ajustes_em_qualquer_pagina);
     RUN_TEST(test_o_painel_de_ajustes_consome_o_gesto);
     RUN_TEST(test_a_noite_so_acorda);
+    RUN_TEST(test_arrastar_para_cima_fora_da_fila_abre_o_quadro);
+    RUN_TEST(test_no_quadro_o_lado_troca_e_o_resto_fecha);
     return UNITY_END();
 }

@@ -371,7 +371,13 @@ def rodape_pi(sessao, raiz=None):
     (`agent_session`), e o Pi grava `sessions/<cwd>/<instante>_<id>.jsonl`. O
     id entra num glob, entao so passa se for letra, numero, `_` ou hifen — um
     `*` casaria a sessao de qualquer um.
+
+    O herdr hoje manda o CAMINHO do `.jsonl` (`kind: "path"`), e nao o id. O id
+    sai do nome do arquivo e segue pelo mesmo glob, que mantem a leitura presa a
+    `sessions/` da raiz — o caminho em si nunca e aberto.
     """
+    if isinstance(sessao, str) and sessao.endswith(".jsonl"):
+        sessao = os.path.basename(sessao)[:-len(".jsonl")].rpartition("_")[2]
     if not isinstance(sessao, str) or not re.fullmatch(r"[\w-]+", sessao):
         return {}
     base = str(raiz or RAIZ_PI)
