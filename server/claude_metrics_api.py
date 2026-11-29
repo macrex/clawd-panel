@@ -2814,6 +2814,37 @@ def write_pid():
         pass
 
 
+def sair_do_job(cmd):
+    """Renasce fora do job do Windows de quem subiu a API; devolve o PID novo.
+
+    Em 29/11/2026 a API sumiu sem traceback e a placa mostrou "Claude offline":
+    um agente do Claude Code a subira com `Start-Process`, e o shell dele roda
+    num job com KILL_ON_JOB_CLOSE — fechar a sessao matou a API junto. Romper o
+    job aqui cobre todo jeito de subir (CLAUDE.md, instalar/, tray, terminal).
+    None quando nao ha job, ou quando ele proibe sair: a API segue onde esta.
+    """
+    if sys.platform != "win32" or os.environ.get("CLAWD_FORA_DO_JOB"):
+        return None
+    import ctypes
+    import subprocess
+    no_job = ctypes.c_int()
+    # c_void_p(-1) e o pseudo-handle do proprio processo (GetCurrentProcess).
+    if not ctypes.windll.kernel32.IsProcessInJob(
+            ctypes.c_void_p(-1), None, ctypes.byref(no_job)) or not no_job.value:
+        return None
+    CREATE_BREAKAWAY_FROM_JOB, DETACHED_PROCESS, CREATE_NO_WINDOW = 0x01000000, 0x8, 0x08000000
+    try:
+        # A variavel impede o filho de tentar de novo, se cair noutro job.
+        filho = subprocess.Popen(
+            cmd, env={**os.environ, "CLAWD_FORA_DO_JOB": "1"},
+            creationflags=CREATE_BREAKAWAY_FROM_JOB | DETACHED_PROCESS | CREATE_NO_WINDOW,
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError as e:
+        print(f"job: sem permissao para sair ({e}); a API segue dentro dele")
+        return None
+    return filho.pid
+
+
 LOG_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "api.log")
 
 
@@ -2848,6 +2879,10 @@ def abrir_log():
 
 def main():
     abrir_log()
+    novo = sair_do_job([sys.executable] + sys.argv)
+    if novo:
+        print(f"job: renasce fora do job de quem subiu, pid={novo}")
+        return
     write_pid()
     restored = load_state()
     weather.start()
