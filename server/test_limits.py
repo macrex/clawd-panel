@@ -7,8 +7,10 @@ escolha é "maior carimbo de reset", então um carimbo impossível ganha de toda
 as sessões reais. Estes testes prendem o horizonte de sanidade no lugar.
 """
 
+import json
 import time
 import unittest
+from unittest import mock
 
 import claude_metrics_api as api
 
@@ -174,6 +176,21 @@ class TestHorizonte(unittest.TestCase):
         self.assertFalse(s["week_known"])
         self.assertEqual(s["session_label"], "Session —")
 
+    def test_leitura_mais_nova_vence_a_maior_no_mesmo_carimbo(self):
+        """O bug de 28/11/2026: os limites foram zerados no meio da janela e o
+        `week_resets_at` não mudou. A sessão parada há 25h seguia com 72%, as
+        ativas já liam 49%, e o desempate por maior percentual mostrava 72%."""
+        at = self.agora + 1000
+        # `limits_ts` igual nas duas, como fica depois de reiniciar a API: só
+        # a última chamada de API distingue a leitura velha da nova.
+        for sid, pct, api_ms_ts in (("parada", 72, self.agora - 25 * 3600),
+                                    ("ativa", 49, self.agora - 60)):
+            _, rec = sessao(sid, None, None, pct, at)
+            rec["api_ms_ts"] = api_ms_ts
+            api._sessions[sid] = rec
+        s = api.build_status()
+        self.assertEqual(s["week_pct"], 49)
+
     def test_maior_carimbo_valido_ainda_vence(self):
         """A regra original: dentro do horizonte, a janela vigente é a maior."""
         self.povoar(
@@ -183,6 +200,28 @@ class TestHorizonte(unittest.TestCase):
         s = api.build_status()
         self.assertEqual(s["session_pct"], 45)
 
+
+class TestCarimboSobreviveAoReinicio(unittest.TestCase):
+
+    def tearDown(self):
+        api._sessions.clear()
+
+    def test_snapshot_igual_depois_de_recarregar_nao_recarimba(self):
+        """`limits_fp` volta do state.json como lista; comparado com tupla,
+        nunca batia, e todo reinício da API carimbava `limits_ts` de novo."""
+        data = {"session_id": "s", "session_pct": 10, "session_resets_at": 1,
+                "week_pct": 49, "week_resets_at": 2}
+        rec = {"data": data, "ts": 0, "limits_ts": 123.0,
+               "limits_fp": [10, 1, 49, 2]}
+        api._sessions["s"] = json.loads(json.dumps(rec))   # como o load_state
+        h = api.Handler.__new__(api.Handler)   # sem __init__: sem socket
+        h.path, h.client_address = "/ingest", ("127.0.0.1", 50000)
+        h.headers = {"Content-Type": "application/json"}
+        h._read_json = lambda: dict(data)
+        h._send = lambda code, payload: None
+        with mock.patch.object(api, "save_state"):
+            h.do_POST()
+        self.assertEqual(api._sessions["s"]["limits_ts"], 123.0)
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

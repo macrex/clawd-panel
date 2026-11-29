@@ -545,7 +545,13 @@ def pick_window(live, campo_ts, campo_pct, horizon, now):
     validos = [r for r in live if valid_reset(r["data"].get(campo_ts), now, horizon)]
     if not validos:
         return None
+    # Mesmo carimbo: vence quem chamou a API por último (`api_ms_ts`, quando o
+    # snapshot de limites chegou), não o maior percentual — a Anthropic zera
+    # limites no meio da janela sem mudar o carimbo, e a sessão parada com o
+    # número velho ganhava (28/11/2026: 72% contra 49%). `limits_ts` não serve:
+    # é recarimbado a cada reinício da API.
     ref = max(validos, key=lambda r: (r["data"][campo_ts],
+                                      r.get("api_ms_ts", 0),
                                       r["data"].get(campo_pct) or 0))
     return (ref["data"].get(campo_pct) or 0, int(ref["data"][campo_ts]))
 
@@ -2636,12 +2642,14 @@ class Handler(BaseHTTPRequestHandler):
         now = _now()
         # Impressão digital só dos campos de limite. Se mudou, esta sessão acabou
         # de receber dados frescos da API — é ela quem sabe a verdade agora.
-        fp = (
+        # Lista, não tupla: é como ela volta do state.json, e a tupla nunca
+        # batia depois de um reinício (todo boot recarimbava `limits_ts`).
+        fp = [
             data.get("session_pct"),
             data.get("session_resets_at"),
             data.get("week_pct"),
             data.get("week_resets_at"),
-        )
+        ]
         with _lock:
             # Atualiza no lugar: o heartbeat traz NÚMEROS e não pode apagar o
             # ESTADO que os hooks estabeleceram.
