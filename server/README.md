@@ -764,10 +764,20 @@ Um hook roda de forma **síncrona** — o Claude Code espera por ele. Por isso o
 script é fire-and-forget com prazo de 400ms e engole todo erro: API fora do ar
 não pode travar o seu terminal.
 
-**3. API** — copie `claude_metrics_api.py` para uma pasta fixa e rode
-`setup-elevado.ps1` num PowerShell **como Administrador**. Ele cria a regra de
-firewall e a tarefa agendada que sobe a API no logon. Ajuste os caminhos
-absolutos dentro do script antes de rodar.
+**3. API** — copie `claude_metrics_api.py` para
+`%USERPROFILE%\.claude\metrics-api\` e rode `setup-elevado.ps1` num PowerShell
+**como Administrador** para criar a regra de firewall. O script também registra
+a tarefa agendada `ClaudeMetricsAPI`, que esta instalação não usa: apague-a com
+`Unregister-ScheduledTask ClaudeMetricsAPI -Confirm:$false`. Quem sobe a API no
+logon é um atalho na pasta Startup:
+
+```powershell
+$inst = Join-Path $env:USERPROFILE '.claude\metrics-api'
+$lnk = Join-Path ([Environment]::GetFolderPath('Startup')) 'Claude Metrics API.lnk'
+$s = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk)
+$s.TargetPath = (Get-Command pythonw).Source
+$s.Arguments = "`"$inst\claude_metrics_api.py`""; $s.WorkingDirectory = $inst; $s.Save()
+```
 
 **4. Placa** — grave o firmware deste repositório e ponha um `config.json` na
 raiz do cartão SD apontando para o IP desta máquina:
@@ -807,7 +817,14 @@ foi lido — reinicie uma sessão e confira de novo.
 
 ## Operação
 
-- **Auto-start:** tarefa agendada `ClaudeMetricsAPI` roda no logon via `pythonw.exe` (sem janela).
+- **Auto-start:** o atalho `Claude Metrics API.lnk` na pasta Startup (`explorer shell:startup`)
+  roda `pythonw.exe` no `claude_metrics_api.py` instalado, sem janela. O Windows pode
+  desativá-lo pelos aplicativos de inicialização sem aviso: em 01/12/2026 a placa mostrou
+  "Claude offline" depois de um reboot porque ele estava desativado desde 21/11. Se a API
+  não subir no boot e o `api.log` não ganhar uma linha `=== subiu`, confira o primeiro
+  byte do valor `Claude Metrics API.lnk` em
+  `HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\StartupFolder`:
+  `02` é ativo e `03` é desativado.
 - **Subir na mão:**
   ```powershell
   Start-Process pythonw "$env:USERPROFILE\.claude\metrics-api\claude_metrics_api.py" -WindowStyle Hidden
@@ -818,7 +835,7 @@ foi lido — reinicie uma sessão e confira de novo.
 ## Arquivos
 
 > **Onde isto roda.** A cópia viva fica em `%USERPROFILE%\.claude\metrics-api\`
-> e é a que a tarefa agendada executa no logon. Esta pasta do repositório é a
+> e é a que o atalho do Startup executa no logon. Esta pasta do repositório é a
 > versionada — ao editar aqui, copie de volta para lá (e vice-versa), ou as duas
 > divergem em silêncio. Em 30/07/2026 elas estão idênticas.
 
@@ -836,7 +853,7 @@ foi lido — reinicie uma sessão e confira de novo.
 | `claude_hook.cjs` → `~/.claude/` | Hooks de ciclo de vida: publica o **estado** |
 | `statusline.cjs` → `~/.claude/` | Statusline + publisher: publica os **números** |
 | `~/.claude/settings.json` | `statusLine.refreshInterval: 10` + os 5 hooks |
-| `setup-elevado.ps1` | Script que criou firewall + tarefa agendada |
+| `setup-elevado.ps1` | Script da regra de firewall (registra também a tarefa agendada, que não é usada) |
 | `~/.claude/statusline.cjs.bak` | Backup da statusline anterior |
 
 ## `tray.pyw` — ícone na bandeja
