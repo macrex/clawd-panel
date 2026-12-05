@@ -146,6 +146,9 @@ struct Metric {
     // Por JANELA, e nao um so para as duas: elas caem em ritmos diferentes, e a
     // semana pode ser leitura viva enquanto a de 5h ja e lembranca.
     bool        memoria = false;
+    // Ha quantos segundos a API leu este numero da Anthropic (`*_lido_ago`);
+    // -1 quando ela nao diz. E o que desempata duas leituras vivas na fusao.
+    int         lidoAgo = -1;
 };
 
 // A hora dita pela API. Ela FOI a unica fonte de tempo do painel por muito

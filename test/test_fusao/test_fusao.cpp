@@ -144,6 +144,43 @@ void test_limite_vivo_do_master_continua_mandando(void) {
     TEST_ASSERT_EQUAL_INT(22, base.session.pct);
 }
 
+// 05/12/2026: terminal parado no Windows republicava 2% "vivo" enquanto o Mac,
+// em uso, ja lia 24%. Entre duas leituras vivas vence a lida ha menos tempo.
+void test_leitura_viva_mais_nova_do_pc2_vence(void) {
+    Status base, pc2;
+    base.session = met(2, false);
+    base.session.lidoAgo = 3 * 3600;
+    pc2.session  = met(24, false);
+    pc2.session.lidoAgo = 30;
+    base.week = met(80, false);
+    base.week.lidoAgo = 3 * 3600;
+    pc2.week  = met(85, false);
+    pc2.week.lidoAgo = 30;
+    fundirAgentes(base, pc2);
+    TEST_ASSERT_EQUAL_INT(24, base.session.pct);
+    TEST_ASSERT_EQUAL_INT(85, base.week.pct);
+}
+
+void test_leitura_viva_mais_nova_do_master_fica(void) {
+    Status base, pc2;
+    base.session = met(25, false);
+    base.session.lidoAgo = 10;
+    pc2.session  = met(2, false);
+    pc2.session.lidoAgo = 3 * 3600;
+    fundirAgentes(base, pc2);
+    TEST_ASSERT_EQUAL_INT(25, base.session.pct);
+}
+
+void test_sem_idade_o_master_vivo_continua(void) {
+    // API antiga de um dos lados: sem idade nao ha como comparar.
+    Status base, pc2;
+    base.session = met(2, false);
+    pc2.session  = met(24, false);
+    pc2.session.lidoAgo = 30;
+    fundirAgentes(base, pc2);
+    TEST_ASSERT_EQUAL_INT(2, base.session.pct);
+}
+
 void test_lembranca_nao_troca_de_lembranca(void) {
     // Duas fotos velhas da mesma conta: trocar so faria o numero piscar.
     Status base, pc2;
@@ -203,6 +240,9 @@ int main(int, char **) {
     RUN_TEST(test_marcar_origem_carimba_a_captura);
     RUN_TEST(test_limite_lembrado_cede_ao_do_pc2_que_esta_vendo);
     RUN_TEST(test_limite_vivo_do_master_continua_mandando);
+    RUN_TEST(test_leitura_viva_mais_nova_do_pc2_vence);
+    RUN_TEST(test_leitura_viva_mais_nova_do_master_fica);
+    RUN_TEST(test_sem_idade_o_master_vivo_continua);
     RUN_TEST(test_lembranca_nao_troca_de_lembranca);
     RUN_TEST(test_janela_desconhecida_no_master_aceita_a_do_pc2);
     RUN_TEST(test_historico_do_pc2_nao_entra);

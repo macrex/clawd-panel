@@ -191,6 +191,23 @@ class TestHorizonte(unittest.TestCase):
         s = api.build_status()
         self.assertEqual(s["week_pct"], 49)
 
+    def test_idade_da_leitura_sai_no_status(self):
+        """05/12/2026: a placa precisa saber de QUANDO e cada leitura para
+        escolher entre o Windows e o Mac. A idade e a da ultima chamada de API
+        da sessao que forneceu o numero."""
+        _, rec = sessao("ativa", 24, self.agora + 1000, 85, self.agora + 86400)
+        rec["api_ms_ts"] = self.agora - 90
+        api._sessions["ativa"] = rec
+        s = api.build_status()
+        self.assertAlmostEqual(s["session_lido_ago"], 90, delta=2)
+        self.assertAlmostEqual(s["week_lido_ago"], 90, delta=2)
+
+    def test_sem_carimbo_de_api_a_idade_nao_sai(self):
+        """Sem `api_ms_ts` (registro de uma API antiga) nao ha idade a dizer."""
+        self.povoar(sessao("x", 24, self.agora + 1000, 85, self.agora + 86400))
+        s = api.build_status()
+        self.assertIsNone(s["session_lido_ago"])
+
     def test_maior_carimbo_valido_ainda_vence(self):
         """A regra original: dentro do horizonte, a janela vigente é a maior."""
         self.povoar(

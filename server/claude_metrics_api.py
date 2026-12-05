@@ -530,7 +530,10 @@ def valid_reset(ts, now, horizon):
 
 
 def pick_window(live, campo_ts, campo_pct, horizon, now):
-    """Melhor snapshot para UMA janela. Devolve (pct, resets_at) ou None.
+    """Melhor snapshot para UMA janela. Devolve (pct, resets_at, lido_ts) ou None.
+
+    `lido_ts` é a última chamada de API da sessão eleita (`api_ms_ts`), ou seja,
+    de quando o número é; None num registro que não o tem.
 
     Escolhe por (maior carimbo, maior percentual): o maior carimbo é a janela
     vigente, e dentro dela o maior percentual é a leitura mais recente, porque
@@ -553,7 +556,15 @@ def pick_window(live, campo_ts, campo_pct, horizon, now):
     ref = max(validos, key=lambda r: (r["data"][campo_ts],
                                       r.get("api_ms_ts", 0),
                                       r["data"].get(campo_pct) or 0))
-    return (ref["data"].get(campo_pct) or 0, int(ref["data"][campo_ts]))
+    return (ref["data"].get(campo_pct) or 0, int(ref["data"][campo_ts]),
+            ref.get("api_ms_ts"))
+
+
+def idade_da_leitura(janela, lembrada, now):
+    """Segundos desde a leitura da janela eleita; None quando não se sabe."""
+    if lembrada or not janela or not isinstance(janela[2], (int, float)):
+        return None
+    return max(0, int(now - janela[2]))
 
 
 def expired_window_seen(live, campo_ts, now):
@@ -2116,7 +2127,7 @@ def build_status():
 
     session_inferred = False
     if janela_5h:
-        session_pct, session_resets_at = janela_5h
+        session_pct, session_resets_at, _ = janela_5h
         session_known = True
     elif expired_window_seen(live, "session_resets_at", now):
         # A JANELA VIROU, e isso é um fato, não uma lacuna.
@@ -2141,7 +2152,7 @@ def build_status():
         session_known = False
 
     if janela_7d:
-        week_pct, week_resets_at = janela_7d
+        week_pct, week_resets_at, _ = janela_7d
         week_known = True
     else:
         # A janela de 7 dias DESLIZA — ela não "vira" com uso zerado, então o
@@ -2219,6 +2230,12 @@ def build_status():
         # Ver o comentario do mesmo campo no retorno sem sessao viva. Aqui ele
         # so sai quando a leitura viva nao cobriu uma das janelas.
         "limites": bloco_limites(lembrado, now, sess_lembrada, week_lembrada),
+        # Há quantos segundos cada janela foi LIDA da Anthropic. Com duas
+        # máquinas na mesma conta, a placa fica com a leitura mais nova: um
+        # terminal parado no Windows republica o número de horas atrás como se
+        # fosse vivo, e ele cobria o do Mac em uso (05/12/2026).
+        "session_lido_ago": idade_da_leitura(janela_5h, sess_lembrada, now),
+        "week_lido_ago": idade_da_leitura(janela_7d, week_lembrada, now),
         "updated_ago": int(now - newest["ts"]),
         # Um agente por entrada: bloqueados primeiro, depois maior contexto.
         "labels": agents,

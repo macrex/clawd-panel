@@ -111,6 +111,7 @@ Status parseStatus(const char *json) {
     s.session.level    = levelFromColor(doc["colors"]["session"]);
     s.session.known    = sessKnown;
     s.session.inferred = doc["session_inferred"] | false;
+    s.session.lidoAgo  = doc["session_lido_ago"] | -1;
 
     // O FABLE e percentual puro: sem prazo, sem cor, sem memoria. `known` so
     // com a flag da API — zero e leitura valida, e adivinhar pelo valor
@@ -126,6 +127,7 @@ Status parseStatus(const char *json) {
     s.week.at        = strOr(doc["week_resets_date"], "");
     s.week.level     = levelFromColor(doc["colors"]["week"]);
     s.week.known     = weekKnown;
+    s.week.lidoAgo   = doc["week_lido_ago"] | -1;
 
     // De onde vieram os dois numeros acima. O bloco so aparece quando pelo
     // menos uma das faixas e LEMBRANCA — ver Metric::memoria. Ausente numa

@@ -685,6 +685,14 @@ void test_planos_do_tipo_errado_e_ignorado(void) {
 // terminal fechado. A API republica o ultimo snapshot bom marcado como
 // lembranca, e a placa precisa saber disso para nao mostrar um numero de uma
 // hora atras com a mesma cara de um que acabou de chegar.
+void test_idade_da_leitura_dos_limites(void) {
+    // null (a API nao sabe) e ausente (API antiga) viram -1: "sem idade".
+    Status s = parseStatus(R"({"session_lido_ago":90,"week_lido_ago":null})");
+    TEST_ASSERT_EQUAL_INT(90, s.session.lidoAgo);
+    TEST_ASSERT_EQUAL_INT(-1, s.week.lidoAgo);
+    TEST_ASSERT_EQUAL_INT(-1, parseStatus("{}").session.lidoAgo);
+}
+
 void test_limites_lembrados_marcam_so_a_faixa_que_veio_da_memoria(void) {
     const Status s = parseStatus(R"json({"online":false,"sessions":0,
       "session_pct":41,"week_pct":75,"session_known":true,"week_known":true,
@@ -872,6 +880,7 @@ int main(int, char **) {
     RUN_TEST(test_planos_viram_pares);
     RUN_TEST(test_sem_planos_a_lista_fica_vazia);
     RUN_TEST(test_planos_do_tipo_errado_e_ignorado);
+    RUN_TEST(test_idade_da_leitura_dos_limites);
     RUN_TEST(test_limites_lembrados_marcam_so_a_faixa_que_veio_da_memoria);
     RUN_TEST(test_sem_bloco_limites_nada_vem_da_memoria);
     RUN_TEST(test_bloco_limites_desligado_nao_esmaece_nada);

@@ -34,6 +34,17 @@ namespace {
 // republicou o ultimo snapshot bom porque nenhuma sessao esta publicando.
 bool lembranca(const Metric &m) { return !m.known || m.memoria; }
 
+// O PC2 toma a janela: o master so tem lembranca e o PC2 le ao vivo, ou os dois
+// leem ao vivo e o PC2 leu ha menos tempo. Um terminal parado republica a
+// leitura de horas atras como viva (05/12/2026: 2% no Windows contra 24% no
+// Mac), e so a idade da leitura separa as duas. Sem idade de um dos lados
+// (API antiga), o master vivo continua mandando.
+bool pc2Assume(const Metric &base, const Metric &pc2) {
+    if (lembranca(pc2)) return false;
+    if (lembranca(base)) return true;
+    return base.lidoAgo >= 0 && pc2.lidoAgo >= 0 && pc2.lidoAgo < base.lidoAgo;
+}
+
 }  // namespace
 
 void fundirAgentes(Status &base, const Status &pc2) {
@@ -57,12 +68,8 @@ void fundirAgentes(Status &base, const Status &pc2) {
     // Por JANELA, porque elas caem em ritmos diferentes: a semana pode ser
     // leitura viva enquanto a de 5h ja virou lembranca. `limitesVisto` fica
     // como esta — ele carimba a lembranca que ainda estiver na tela.
-    if (lembranca(base.session) && !lembranca(pc2.session)) {
-        base.session = pc2.session;
-    }
-    if (lembranca(base.week) && !lembranca(pc2.week)) {
-        base.week = pc2.week;
-    }
+    if (pc2Assume(base.session, pc2.session)) base.session = pc2.session;
+    if (pc2Assume(base.week, pc2.week))       base.week = pc2.week;
 
     if (!base.bloqueio.known && pc2.bloqueio.known) {
         base.bloqueio = pc2.bloqueio;
