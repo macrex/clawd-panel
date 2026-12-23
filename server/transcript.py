@@ -98,7 +98,29 @@ def interrompido(caminho, cauda=CAUDA):
     return texto.find(RESPOSTA, ultima) < 0
 
 
-def respondeu_depois(caminho, desde, cauda=CAUDA):
+def ultima_resposta(caminho):
+    """A última resposta do Claude nesta sessão, já lida do JSON. None sem nenhuma.
+
+    A cauda curta quase sempre basta. O resultado de uma ferramenta pode passar de
+    2 MB (medido no app do Mac) e empurrar a resposta para fora dela: aí vale a
+    longa.
+    """
+    for cauda in (CAUDA, CAUDA_USO):
+        for linha in reversed(_ler_cauda(caminho, cauda).splitlines()):
+            if RESPOSTA not in linha:
+                continue
+            try:
+                d = json.loads(linha)
+            except ValueError:
+                continue
+            if d.get("isSidechain") or \
+                    (d.get("message") or {}).get("model") == SINTETICO:
+                continue        # subagente, ou aviso do próprio Claude Code
+            return d
+    return None
+
+
+def respondeu_depois(caminho, desde):
     """O Claude escreveu alguma resposta depois de `desde` (epoch)?
 
     É a prova de um turno que começou sem hook: a mensagem de outro agente acorda
@@ -110,18 +132,33 @@ def respondeu_depois(caminho, desde, cauda=CAUDA):
             return False        # o caso comum: sessão parada, nada a ler
     except (OSError, TypeError, ValueError):
         return False
-    for linha in reversed(_ler_cauda(caminho, cauda).splitlines()):
-        if RESPOSTA not in linha:
-            continue
-        try:
-            d = json.loads(linha)
-        except ValueError:
-            continue
-        if (d.get("message") or {}).get("model") == SINTETICO:
-            continue            # aviso do próprio Claude Code, e não resposta
-        quando = _epoch(d.get("timestamp"))
-        return quando is not None and quando > desde
-    return False
+    quando = _epoch((ultima_resposta(caminho) or {}).get("timestamp"))
+    return quando is not None and quando > desde
+
+
+# Da geração 4.6 em diante a janela é de 1M; até a 4.5, de 200 mil. Conferido em
+# 23/12/2026 em platform.claude.com/docs/en/models/overview.
+JANELA_200K = ("claude-opus-4-5", "claude-sonnet-4-5", "claude-haiku-4-5")
+
+
+def retrato(caminho):
+    """Modelo, esforço e contexto (%) pela última resposta. {} sem nenhuma.
+
+    É o que a statusline publicaria, para quem não a roda: o app do Claude. A
+    conta do contexto é a dela — só tokens de entrada, sobre a janela do modelo.
+    `app` diz que a sessão é do app, e não do terminal.
+    """
+    d = ultima_resposta(caminho)
+    if not d:
+        return {}
+    m = d.get("message") or {}
+    modelo, uso = m.get("model") or "", m.get("usage") or {}
+    tokens = sum(uso.get(c) or 0 for c in (
+        "input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
+    janela = 200_000 if modelo.startswith(JANELA_200K) else 1_000_000
+    return {"model_id": modelo, "effort": d.get("effort"),
+            "context_pct": 100 * tokens / janela,
+            "app": d.get("entrypoint") == "claude-desktop"}
 
 
 # ---- Tokens por modelo ----

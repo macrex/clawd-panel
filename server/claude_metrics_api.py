@@ -1203,6 +1203,12 @@ def build_agents(live_items, retrato=None):
     now = _now()
     for sid, rec in live_items:
         d = rec["data"]
+        if not d.get("model"):
+            # Sem statusline, que é quem publica estes campos: o app do Claude.
+            # "Claude Opus 5.6" vira "Opus 5.6", como a statusline escreve.
+            r = transcript.retrato(rec.get("transcript_path"))
+            nome = modelos.bonito(r.get("model_id")).removeprefix("Claude ")
+            d = {**d, **r, "model": nome or None}
         age = int(now - rec["ts"])
         raw = d.get("context_pct")
         # Uma sessao pode publicar sem context_pct (visto na pratica). Vira
@@ -1233,6 +1239,8 @@ def build_agents(live_items, retrato=None):
             # um `idle` qualquer, porque so ele sabe o que foi olhado na tela.
             "done": sid in concluidos,
             "agent": "claude",
+            # Sessão do app do Claude, e não do terminal. Ver transcript.retrato.
+            "app": bool(d.get("app")),
             "state_age": int(now - rec["state_ts"]) if rec.get("state_ts") else None,
             "event": rec.get("event"),
             # O heartbeat calou. Diz só isso — o motivo mora em `state`.
@@ -1292,6 +1300,7 @@ def build_agents(live_items, retrato=None):
             "state": estado,
             "done": a["state"] == "done",
             "agent": a["agent"],
+            "app": False,
             # Ha quanto tempo ele esta neste estado. O herdr nao tem relogio: o
             # carimbo vem da transicao que o sensor observou (herdr.carimbar), e
             # e None ate a primeira delas — um agente que ja estava rodando

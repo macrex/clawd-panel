@@ -306,6 +306,7 @@ Status parseStatus(const char *json) {
         a.agent  = strOr(v["agent"], "");
         a.model  = strOr(v["model"], "");
         a.effort = strOr(v["effort"], "");
+        a.app    = v["app"] | false;
         a.level  = levelFromColor(v["color"]);
         a.age    = v["age"] | 0;
         // null/ausente = -1: zero seria afirmar "mudou de estado agora".

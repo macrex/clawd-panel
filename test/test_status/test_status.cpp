@@ -304,7 +304,7 @@ void test_esforco_do_agente_e_lido(void) {
     Status s = parseStatus(R"json({"online": true, "sessions": 2,
       "labels": [
         {"session_id": "aaa", "repo": "esp32-s3", "model": "Opus 5 (1M)",
-         "effort": "High", "context_pct": 20, "state": "working"},
+         "effort": "High", "app": true, "context_pct": 20, "state": "working"},
         {"session_id": "bbb", "repo": "pc", "model": "Opus 4.8",
          "effort": "XHigh", "context_pct": 10, "state": "idle"}
       ]})json");
@@ -314,6 +314,9 @@ void test_esforco_do_agente_e_lido(void) {
     TEST_ASSERT_EQUAL_STRING("High", s.agents[0].effort.c_str());
     TEST_ASSERT_EQUAL_STRING("XHigh", s.agents[1].effort.c_str());
     TEST_ASSERT_EQUAL_STRING("Opus 5 (1M)", s.agents[0].model.c_str());
+    // O app do Claude vem marcado; API antiga, sem o campo, e terminal.
+    TEST_ASSERT_TRUE(s.agents[0].app);
+    TEST_ASSERT_FALSE(s.agents[1].app);
 }
 
 void test_esforco_ausente_fica_vazio(void) {

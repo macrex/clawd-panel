@@ -186,6 +186,29 @@ class TesteIntegracaoStatus(unittest.TestCase):
                      cwd=pasta + "/skills/faz")
         self.assertEqual(api.build_status()["labels"][0]["repo"], "skills-publico")
 
+    def test_sessao_do_app_mostra_modelo_esforco_e_contexto(self):
+        # A sessao do app do Mac aparecia sem modelo (23/12/2026).
+        retrato = {"model_id": "claude-opus-5-6", "effort": "max",
+                   "context_pct": 68.4, "app": True}
+        self._evento(session_id="app", event="Stop", state=api.IDLE,
+                     cwd="/Users/x/jogo", transcript_path="/t.jsonl")
+        self.povoar(sessao("s1", repo="terminal"))
+        with mock.patch.object(api.transcript, "retrato", return_value=retrato) as ler:
+            por_repo = {a["repo"]: a for a in api.build_status()["labels"]}
+        a = por_repo["jogo"]
+        self.assertEqual((a["model"], a["effort"], a["context_pct"], a["app"]),
+                         ("Opus 5.6", "Max", 68, True))
+        # Quem tem statusline continua lendo dela, e o transcript nem e aberto.
+        self.assertEqual(por_repo["terminal"]["model"], "Opus 5 (1M)")
+        self.assertFalse(por_repo["terminal"]["app"])
+        ler.assert_called_once_with("/t.jsonl")
+
+    def test_sessao_do_app_sem_resposta_ainda_fica_sem_modelo(self):
+        self._evento(session_id="app", event="SessionStart", state=api.IDLE,
+                     cwd="/Users/x/jogo", transcript_path="/nao/existe.jsonl")
+        a = api.build_status()["labels"][0]
+        self.assertEqual((a["model"], a["context_pct"], a["app"]), (None, None, False))
+
     def test_o_nome_da_statusline_vence_a_pasta_do_hook(self):
         # Ela pergunta ao git; a pasta do hook pode ser uma subpasta do repo.
         self.povoar(sessao("s1", repo="repo-do-git"))

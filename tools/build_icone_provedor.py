@@ -32,7 +32,8 @@ PX    = 512      # a rasterizacao intermediaria; a reducao final sai daqui
 #
 # `modo`  como separar o desenho do fundo. "alfa" quando o SVG ja vem recortado;
 #         "escuro" para o Codex, que e um knot preto dentro de um quadrado
-#         branco — ali quem separa e a luminancia, nao a transparencia.
+#         branco — ali quem separa e a luminancia, nao a transparencia. "claro"
+#         para o app do Claude, a estrela branca dentro do quadrado laranja.
 # `grade` quando o logotipo NASCE em grade de pixels, o par (colunas, linhas)
 #         de AMOSTRAS: a grade dele, ou um multiplo inteiro dela quando cada
 #         celula ocupa mais de um pixel nas duas direcoes (o Pi e 4x4 celulas
@@ -66,6 +67,10 @@ MARCAS = {
     # `LOGO_PI` e nao `PI`: o Arduino.h define PI como macro.
     "pi":     dict(arquivo="pi.svg", nome="LOGO_PI",
                    modo="alfa", grade=(12, 12), escala=1),
+    # So a estrela: o quadrado laranja de 12 px quem desenha e a tela. O contraste
+    # alto e o que mantem os raios separados em 10 px.
+    "app":    dict(arquivo="claude-app.png", nome="ESTRELA_APP",
+                   modo="claro", alt=10, filtro=Image.BOX, contraste=1.8),
 }
 
 
@@ -101,10 +106,14 @@ def mascara(png: pathlib.Path, modo: str) -> Image.Image:
             r, g, b, a = px[x, y]
             if modo == "alfa":
                 mp[x, y] = a
+            elif modo == "claro":
+                # Do laranja (azul em 87) ao branco. Fora do quadrado nao conta.
+                mp[x, y] = min(255, max(0, (b - 100) * 255 // 140)) if a > 200 else 0
             else:
                 lum = (r * 299 + g * 587 + b * 114) // 1000
                 mp[x, y] = a if lum < 128 else 0
-    caixa = m.getbbox()
+    caixa = m.point(lambda v: 255 if v > 60 else 0).getbbox() \
+        if modo == "claro" else m.getbbox()
     m = m.crop(caixa) if caixa else m
     return preencher(m) if modo == "silhueta" else m
 

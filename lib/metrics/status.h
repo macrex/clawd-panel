@@ -35,6 +35,8 @@ struct Agent {
     // API. Vazio quando a sessao publica sem o campo. Cada agente tem o seu:
     // da para ter um em High e outro em Low ao mesmo tempo.
     std::string effort;
+    // Sessao do app do Claude, e nao do terminal: e la que se responde a ela.
+    bool        app        = false;
     int         contextPct = 0;
     bool        hasContext = false;  // false quando a API manda context_pct null
     Level       level      = Level::Green;

@@ -140,6 +140,23 @@ const uint8_t OLLAMA[] = {
     207, 255, 255, 255, 255, 255, 255, 255, 206,
 };
 
+// ---- O app do Claude ----
+// So a estrela branca do icone, tirada do quadrado laranja. O quadrado e um
+// retangulo de canto redondo que a tela desenha por baixo (ver drawIconeApp em
+// src/ui.cpp): guardar os dois exigiria duas cores por pixel.
+const uint8_t ESTRELA_APP[] = {
+      0,   0, 128,  98,   0,  85,   0,   0,   0,   0,
+      0,   0,  20, 255,   0, 209,   0, 100,  98,   0,
+      0, 255,  26, 215,  94, 226,  55, 255,   0,   0,
+      0,   0, 253, 226, 255, 255, 255,  89,   0,   0,
+     17,   6,   0, 175, 255, 255, 255, 202, 229, 145,
+      0,  28,  55, 166, 255, 255, 255, 184, 123,  40,
+      0,   0, 164, 188, 253, 255, 255,  31,   8,  49,
+      0, 137,   1, 179,  65,  91, 255, 137,  29,   0,
+      0,   0,  83,  31,  78,   6,  44, 134,   0,   0,
+      0,   0,   0,   0, 107,   0,   0,   0,   0,   0,
+};
+
 // Laranja da Anthropic (#D97757), azul do Google (#8AB4F8) e verde da OpenAI
 // (#10A37F). Sao as cores das proprias marcas, e nao a paleta do painel: e o
 // que faz o olho separar os grupos sem ler nada.
@@ -161,6 +178,8 @@ Icone iconeDe(const std::string &agente) {
     // que o painel nao conhece" ou "o painel esqueceu de desenhar".
     return {OLLAMA, 9, 12};
 }
+
+Icone estrelaDoApp() { return {ESTRELA_APP, 10, 10}; }
 
 uint16_t corDe(const std::string &agente) {
     if (agente == "claude" || agente.empty()) return COR_CLAUDE;

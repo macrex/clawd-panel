@@ -211,6 +211,51 @@ class TesteRespondeuDepois(unittest.TestCase):
             self.assertFalse(transcript.respondeu_depois(c, self.PAROU))
 
 
+class TesteRetrato(unittest.TestCase):
+    """A sessão sem statusline (o app do Claude): modelo, esforço e contexto."""
+
+    def resposta(self, modelo="claude-opus-5-6", tokens=(2, 5152, 678791), **campos):
+        uso = dict(zip(("input_tokens", "cache_creation_input_tokens",
+                        "cache_read_input_tokens"), tokens), output_tokens=505)
+        return json.dumps({"type": "assistant", "effort": "max",
+                           "entrypoint": "claude-desktop",
+                           "message": {"model": modelo, "usage": uso}, **campos},
+                          separators=(",", ":"))
+
+    def retrato(self, *linhas):
+        c = escrever(linhas)
+        self.addCleanup(os.unlink, c)
+        return transcript.retrato(c)
+
+    def test_a_ultima_resposta_diz_modelo_esforco_contexto_e_app(self):
+        # Números reais de uma sessão do app do Mac, em 23/12/2026.
+        r = self.retrato(self.resposta(tokens=(1, 2, 3)), self.resposta())
+        self.assertEqual((r["model_id"], r["effort"], r["app"]),
+                         ("claude-opus-5-6", "max", True))
+        self.assertAlmostEqual(r["context_pct"], 68.39, places=1)
+
+    def test_a_resposta_longe_do_fim_ainda_e_achada(self):
+        # O resultado de uma ferramenta empurra a resposta para fora da cauda curta.
+        r = self.retrato(self.resposta(), '{"type":"user","x":"%s"}' % ("a" * 200_000))
+        self.assertEqual(r["model_id"], "claude-opus-5-6")
+
+    def test_subagente_e_sintetica_nao_contam(self):
+        r = self.retrato(self.resposta(), self.resposta("claude-haiku-5-5", isSidechain=True),
+                         self.resposta(transcript.SINTETICO))
+        self.assertEqual(r["model_id"], "claude-opus-5-6")
+
+    def test_janela_de_200_mil_nos_modelos_ate_a_geracao_4_5(self):
+        r = self.retrato(self.resposta("claude-haiku-4-5-20251001", (0, 0, 100_000)))
+        self.assertEqual(r["context_pct"], 50)
+
+    def test_fora_do_app_nao_marca(self):
+        self.assertFalse(self.retrato(self.resposta(entrypoint="cli"))["app"])
+
+    def test_sem_resposta_nao_afirma_nada(self):
+        self.assertEqual(self.retrato('{"type":"user"}'), {})
+        self.assertEqual(transcript.retrato(None), {})
+
+
 class TestUso(unittest.TestCase):
     # 2026-08-04T19:00:00Z e as horas seguintes, em epoch.
     T0 = 1785870000.0

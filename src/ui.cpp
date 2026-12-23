@@ -3102,6 +3102,7 @@ const uint16_t T_PARADO = RGB565( 30,  34,  45);   // e o trilho dele
 const int      APAGA    = 52;       // quanto da cor sobra em quem parou, em %
 const uint32_t VOLTA_MS = 3400;     // uma volta da luz na borda
 const uint32_t PASSO_MS = 300;      // uma pose do Claude andando
+const int      APP_L    = 12;       // o lado do icone do app do Claude
 
 // O Claude em 16x10, um bit por pixel: de pe (a mesma arte de provedores.cpp), no
 // outro passo e dormindo. O MINI, de 9x5, e o do cartao de quem parou.
@@ -3121,10 +3122,40 @@ bool deFora(const Agent &a) { return a.origem && !tagDe(a.tag).empty(); }
 
 bool ehClaude(const Agent &a) { return a.agent.empty() || a.agent == "claude"; }
 
-// Sem modelo publicado, de onde a sessao e: o app do Claude nao tem statusline.
+// Sem modelo ainda (a sessao acabou de abrir), o nome da CLI.
 std::string modeloDe(const Agent &a) {
-    if (!a.model.empty()) return a.model;
-    return ehClaude(a) ? "app Claude" : provedores::nomeDe(a.agent);
+    return a.model.empty() ? provedores::nomeDe(a.agent) : a.model;
+}
+
+// O esforco por extenso, abreviado ou nada: o que couber em `larg` pixels.
+std::string esforcoEm(const Agent &a, int larg) {
+    for (const std::string &e : {a.effort, effortCurto(a.effort)})
+        if ((int)e.size() * 6 <= larg) return e;
+    return "";
+}
+
+// O icone do app do Claude: diz que a sessao e de la, e nao do terminal.
+void drawIconeApp(Arduino_Canvas *g, int x, int y, uint16_t quadro,
+                  uint16_t estrela) {
+    g->fillRoundRect(x, y, APP_L, APP_L, 3, quadro);
+    drawIconeProvedor(g, x + 1, y + 1, provedores::estrelaDoApp(), estrela, quadro);
+}
+
+// Na sessao viva: na cor da marca, ou cinza com o dado velho.
+void drawIconeApp(Arduino_Canvas *g, int x, int y) {
+    drawIconeApp(g, x, y, viva(LARANJA), g_stale ? F_PARADO : FG);
+}
+
+// O que a sessao e, depois do Claude dela: o icone do app, o modelo e o esforco.
+void drawChipsSessao(Arduino_Canvas *g, int x, int y, const Agent &a, int lim) {
+    if (a.app) {
+        drawIconeApp(g, x, y + 1);
+        x += APP_L + 4;
+    }
+    const int w = drawChip(g, x, y, modeloNoChip(modeloDe(a), (lim - x - 8) / 6),
+                           fgColor(), lim);
+    if (w) x += w + 4;
+    drawChip(g, x, y, esforcoEm(a, lim - x - 8), viva(C_YELL), lim);
 }
 
 void drawBits(Arduino_Canvas *g, int x, int y, const uint16_t *linhas, int w,
@@ -3278,13 +3309,19 @@ void drawAceso(Arduino_Canvas *g, const Alvo &c, const Agent &a, int vez,
     const bool anda   = !espera && !g_stale;
     const bool alto   = c.h >= PALCO_ALT;
     const bool largo  = alto && c.w >= PALCO_LARGO;
+    const bool chips  = alto && c.w >= 150;
     const Fundo fundo(c, viva(espera ? C_RED : LARANJA));
 
-    // Onde cada parte mora, em coordenadas do cartao.
+    // Onde cada parte mora, em coordenadas do cartao. Depois do Claude vem o icone
+    // do app, se a sessao for de la, e so entao o modelo, em `xm`. No cartao
+    // estreito com os dois, os vaos apertam para caber "Sonnet 5.6" inteiro.
+    const bool justo = alto && !chips && a.app;
+    const int  vao   = justo ? 2 : 3;
     const int esc = largo ? 2 : 1;
-    const int bx  = largo ? 11 : alto ? 8 : 7;
+    const int bx  = largo ? 11 : justo ? 6 : alto ? 8 : 7;
     const int by  = largo ? 18 : alto ? 24 : (c.h - 10) / 2;
-    const int tx  = largo ? 52 : alto ? 8 : 29;
+    const int xm  = bx + 16 + vao + (a.app && !chips ? APP_L + vao : 0);
+    const int tx  = largo ? 52 : alto ? 8 : xm + 3;
     const int dir = c.w - (largo ? 9 : 7);
     const int yT  = alto ? 39 : 4;
 
@@ -3304,6 +3341,18 @@ void drawAceso(Arduino_Canvas *g, const Alvo &c, const Agent &a, int vez,
             }
     }
 
+    // Sem largura para chips, o modelo e o esforco vao em texto. O nome inteiro do
+    // modelo vale mais que o esforco: "Sonnet" sozinho nao diz qual deles e. No
+    // cartao estreito, o esforco que nao coube desce para o lado do tempo.
+    const int xMod = alto ? xm : tx;
+    const int cabe = (alto ? dir + 2 : xCtx - 6) - xMod;
+    const std::string modelo = modeloNoChip(modeloDe(a), cabe / 6);
+    const int xEsf = xMod + (int)modelo.size() * 6 + 4;
+    const std::string esforco = esforcoEm(a, xMod + cabe - xEsf);
+    const int xLado = xT + (int)tempo.size() * 6 + 6;
+    const std::string aoLado =
+        alto && !chips && esforco.empty() ? esforcoEm(a, xCtx - 4 - xLado) : "";
+
     if (soLuz) {
         const int x0 = alto ? tx : dir - 30;
         const int x1 = alto ? std::min(xCtx - 1, tx + 18 * 6) : dir;
@@ -3316,24 +3365,17 @@ void drawAceso(Arduino_Canvas *g, const Alvo &c, const Agent &a, int vez,
                   (alto ? dir : dir - 36) - tx, viva(deFora(a) ? ROXO_PC2 : FG));
         g->setFont();
 
-        const uint16_t amar = viva(C_YELL);
-        const int      mx   = c.x + tx + (alto && !largo ? 21 : 0);
-        const int      lim  = c.x + dir;
-        if (alto && c.w >= 150) {
-            const int cw = drawChip(g, mx, c.y + 22,
-                                    modeloNoChip(modeloDe(a), (lim - mx - 8) / 6),
-                                    fgColor(), lim);
-            if (!drawChip(g, mx + cw + 4, c.y + 22, a.effort, amar, lim))
-                drawChip(g, mx + cw + 4, c.y + 22, effortCurto(a.effort), amar, lim);
-        } else if (!alto && espera && c.h >= 26) {
-            escrever(g, mx, c.y + 15, "espera voce", viva(ROSADO));
-        } else if (c.h >= 26) {
-            const std::string ef = alto ? effortCurto(a.effort) : a.effort;
-            const int fimM = (alto ? lim : c.x + xCtx - 6) - (int)ef.size() * 6 - 4;
-            const std::string mo = modeloNoChip(modeloDe(a), (fimM - mx) / 6);
+        if (chips) {
+            drawChipsSessao(g, c.x + (largo ? tx : bx + 21), c.y + 22, a, c.x + dir);
+        } else {
             const int y = c.y + (alto ? 25 : 15);
-            escrever(g, mx, y, mo, alto ? fgColor() : viva(CLARO));
-            escrever(g, mx + (int)mo.size() * 6 + 4, y, ef, amar);
+            if (a.app) drawIconeApp(g, c.x + bx + 16 + vao, c.y + by - 1);
+            if (!alto && espera && c.h >= 26) {
+                escrever(g, c.x + tx, y, "espera voce", viva(ROSADO));
+            } else if (c.h >= 26) {
+                escrever(g, c.x + xMod, y, modelo, alto ? fgColor() : viva(CLARO));
+                escrever(g, c.x + xEsf, y, esforco, viva(C_YELL));
+            }
         }
         if (c.h >= 26)
             escrever(g, c.x + xCtx, c.y + (alto ? 39 : 15), ctx,
@@ -3349,6 +3391,7 @@ void drawAceso(Arduino_Canvas *g, const Alvo &c, const Agent &a, int vez,
                   viva(espera ? C_RED : provedores::corDe(a.agent)),
                   fundo.em(bx + 8 * esc, by + 5 * esc));
     escrever(g, c.x + xT, c.y + yT, tempo, viva(espera ? ROSADO : BRASA));
+    escrever(g, c.x + xLado, c.y + yT, aoLado, viva(C_YELL));
     if (!soLuz || anda) drawBorda(g, c, fundo, espera ? 100 : 42, anda, vez, soLuz);
 }
 
@@ -3398,16 +3441,25 @@ void drawParado(Arduino_Canvas *g, const Alvo &c, const Agent &a) {
     const int m   = emPe ? 8 : 4;                       // a margem dos lados
     const int y   = c.y + (emPe ? 8 : c.h > 14 ? 3 : 2);
     const int xHa = c.x + c.w - m + 1 - (int)ha.size() * 6;
+    // Depois do Claude, o icone do app; o nome anda para a direita.
+    const int xApp  = c.x + (emPe ? 27 : 15);
+    const int xNome = c.x + (emPe ? 30 : 17) + (a.app ? APP_L + 1 : 0);
 
     g->fillRoundRect(c.x, c.y, c.w, c.h, emPe ? 6 : 5, F_PARADO);
-    drawTrilho(g, c.x + m, c.y + c.h - 3, c.w - 2 * m, 1, a, T_PARADO,
+    // Deitado o icone do app ocupa a altura toda, e o fio comeca depois dele.
+    const int xFio = a.app && !emPe ? xNome : c.x + m;
+    drawTrilho(g, xFio, c.y + c.h - 3, c.x + c.w - m - xFio, 1, a, T_PARADO,
                misturar(F_PARADO, colorOf(a.level), APAGA, 100));
+    if (a.app)
+        drawIconeApp(g, xApp, c.y + (c.h - APP_L) / 2, bicho,
+                     (a.novo || acabou) && !g_stale ? FG
+                         : misturar(F_PARADO, viva(FG), 75, 100));
     escrever(g, xHa, y, ha, cTempo);
 
     if (!emPe) {
         if (ehClaude(a)) drawBits(g, c.x + 4, y + 1, CLAUDE_MINI, 9, 5, 1, bicho);
         else             g->fillRect(c.x + 6, y + 1, 5, 5, bicho);
-        printNome(g, c.x + 17, y, a, xHa - 4 - (c.x + 17), cNome);
+        printNome(g, xNome, y, a, xHa - 4 - xNome, cNome);
         return;
     }
     drawBicho(g, c.x + m, c.y + 7, 1, a, DE_PE, bicho, F_PARADO);
@@ -3416,7 +3468,7 @@ void drawParado(Arduino_Canvas *g, const Alvo &c, const Agent &a) {
     const int xInfo = c.x + c.w - m - 36 + 1 - (int)info.size() * 6;
     escrever(g, xInfo, y, info, MUTED);
     g->setFont(&DejaVuSans7pt7b);
-    printNome(g, c.x + 30, c.y + 16, a, xInfo - 6 - (c.x + 30), cNome);
+    printNome(g, xNome, c.y + 16, a, xInfo - 6 - xNome, cNome);
     g->setFont();
 }
 
@@ -4510,11 +4562,7 @@ void drawLinhaFila(Arduino_Canvas *g, int y, const Agent &a) {
                           g_stale ? MUTED : provedores::corDe(a.agent), SUBCARD);
         cx += ic.w + 5;
     }
-    const int cw = drawChip(g, cx, y + 18, modeloNoChip(a.model, (lim - cx - 8) / 6),
-                            fgColor(), lim);
-    if (cw) cx += cw + 4;
-    if (!drawChip(g, cx, y + 18, a.effort, C_YELL, lim))
-        drawChip(g, cx, y + 18, effortCurto(a.effort), C_YELL, lim);
+    drawChipsSessao(g, cx, y + 18, a, lim);
 }
 
 void drawFilaDeitada(Arduino_Canvas *g, const Status &s, int staleSeconds,

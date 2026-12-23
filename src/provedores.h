@@ -32,6 +32,9 @@ struct Icone {
 // Nunca devolve vazio; quem desenha ainda checa `w`, que custa nada.
 Icone iconeDe(const std::string &agente);
 
+// A estrela do icone do app do Claude (o Claude Desktop).
+Icone estrelaDoApp();
+
 // A cor da marca daquele fornecedor. Cinza para quem nao tem uma.
 uint16_t corDe(const std::string &agente);
 
