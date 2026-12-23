@@ -142,39 +142,158 @@ void test_o_alvo_da_direita_termina_no_fim_do_card(void) {
 }
 
 
-// ---- Os cartoes da lista de sessoes ----
-// Geometria em pe: primeiro cartao em y=228, passo 44, cartao de 40 px. O vao
-// de 4 px entre dois cartoes nao pertence a nenhum dos dois.
+// ---- O palco e a lista de parados ----
+// O mesmo desenho responde ao dedo (em pe) e e pintado: a geometria e uma so.
 
-void test_cada_cartao_responde_na_sua_faixa(void) {
-    TEST_ASSERT_EQUAL_INT(0, cartaoSessaoAt(228, 5));   // topo do primeiro
-    TEST_ASSERT_EQUAL_INT(0, cartaoSessaoAt(267, 5));   // ultima linha dele
-    TEST_ASSERT_EQUAL_INT(1, cartaoSessaoAt(272, 5));   // topo do segundo
-    TEST_ASSERT_EQUAL_INT(4, cartaoSessaoAt(404, 5));   // o quinto
-    TEST_ASSERT_EQUAL_INT(4, cartaoSessaoAt(443, 5));
+static void confereAlvo(const Alvo &a, int x, int y, int w, int h) {
+    TEST_ASSERT_EQUAL_INT(x, a.x);
+    TEST_ASSERT_EQUAL_INT(y, a.y);
+    TEST_ASSERT_EQUAL_INT(w, a.w);
+    TEST_ASSERT_EQUAL_INT(h, a.h);
 }
 
-void test_o_vao_entre_cartoes_nao_responde(void) {
-    // 268..271 sao os 4 px de respiro depois do primeiro cartao. Um dedo ali
-    // nao pode abrir o terminal da sessao de baixo por meio pixel.
-    for (int y = 268; y <= 271; y++)
-        TEST_ASSERT_EQUAL_INT(-1, cartaoSessaoAt(y, 5));
+// As medidas do desenho aprovado em 23/12/2026.
+void test_palco_deitado_um_rodando_e_cinco_parados(void) {
+    const PalcoGeo g = geometriaDoPalco(1, 5, false);
+    TEST_ASSERT_EQUAL_INT(1, (int)g.ativos.size());
+    TEST_ASSERT_EQUAL_INT(5, (int)g.parados.size());
+    confereAlvo(g.ativos[0], 14, 206, 192, 56);
+    confereAlvo(g.parados[0], 212, 206, 124, 16);
+    confereAlvo(g.parados[2], 212, 246, 124, 16);
+    confereAlvo(g.parados[4], 342, 226, 124, 16);
+    confereAlvo(g.rotulo, 342, 246, 124, 16);          // a vaga que sobrou
 }
 
-void test_fora_da_lista_nao_responde(void) {
-    TEST_ASSERT_EQUAL_INT(-1, cartaoSessaoAt(227, 5));   // acima do primeiro
-    TEST_ASSERT_EQUAL_INT(-1, cartaoSessaoAt(114, 5));   // na coluna de limite
-    TEST_ASSERT_EQUAL_INT(-1, cartaoSessaoAt(462, 5));   // no rodape
+void test_palco_deitado_divide_conforme_enche(void) {
+    PalcoGeo g = geometriaDoPalco(2, 4, false);        // dois, lado a lado
+    confereAlvo(g.ativos[0], 14, 206, 158, 56);
+    confereAlvo(g.ativos[1], 178, 206, 158, 56);
+    confereAlvo(g.parados[3], 342, 248, 124, 13);      // quatro numa coluna so
+    TEST_ASSERT_EQUAL_INT(0, g.rotulo.w);
+    g = geometriaDoPalco(3, 3, false);                 // tres
+    confereAlvo(g.ativos[2], 232, 206, 103, 56);
+    confereAlvo(g.parados[2], 342, 246, 124, 16);
+    g = geometriaDoPalco(4, 2, false);                 // quatro: grade 2x2
+    confereAlvo(g.ativos[3], 177, 236, 159, 26);
+    confereAlvo(g.rotulo, 342, 246, 124, 16);
+    TEST_ASSERT_EQUAL_INT(16, geometriaDoPalco(6, 2, false).ativos[5].h);
 }
 
-// O que virou "+N" nao esta na tela e nao pode responder ao dedo: com tres
-// sessoes desenhadas, o quarto e o quinto lugares sao fundo.
-void test_o_que_nao_coube_nao_tem_alvo(void) {
-    TEST_ASSERT_EQUAL_INT(2, cartaoSessaoAt(316, 3));    // o terceiro existe
-    TEST_ASSERT_EQUAL_INT(-1, cartaoSessaoAt(360, 3));   // o quarto nao
-    TEST_ASSERT_EQUAL_INT(-1, cartaoSessaoAt(404, 3));
-    TEST_ASSERT_EQUAL_INT(-1, cartaoSessaoAt(228, 0));   // lista vazia
-    TEST_ASSERT_EQUAL_INT(-1, cartaoSessaoAt(228, -2));
+// Vao morto na direita ja foi reclamado: sem parado o palco toma a linha toda.
+void test_palco_sem_parado_ocupa_a_linha(void) {
+    PalcoGeo g = geometriaDoPalco(1, 0, false);
+    confereAlvo(g.ativos[0], 14, 206, 452, 56);
+    TEST_ASSERT_EQUAL_INT(0, g.rotulo.w);
+    g = geometriaDoPalco(2, 0, false);
+    confereAlvo(g.ativos[1], 243, 206, 223, 56);
+}
+
+void test_palco_apagado_nao_sai_do_lugar(void) {
+    PalcoGeo g = geometriaDoPalco(0, 6, false);
+    confereAlvo(g.apagado, 14, 206, 192, 56);
+    TEST_ASSERT_EQUAL_INT(6, (int)g.parados.size());
+    TEST_ASSERT_EQUAL_INT(0, g.rotulo.w);
+    g = geometriaDoPalco(0, 6, true);
+    confereAlvo(g.apagado, 14, 228, 292, 56);
+    TEST_ASSERT_EQUAL_INT(6, (int)g.parados.size());
+}
+
+void test_palco_em_pe(void) {
+    PalcoGeo g = geometriaDoPalco(1, 5, true);
+    confereAlvo(g.ativos[0], 14, 228, 292, 56);
+    confereAlvo(g.parados[0], 14, 290, 292, 24);
+    confereAlvo(g.parados[4], 14, 402, 292, 24);
+    TEST_ASSERT_EQUAL_INT(0, g.rotulo.w);
+    // Dois cartoes altos enquanto a lista couber embaixo; depois, dois baixos.
+    TEST_ASSERT_EQUAL_INT(56, geometriaDoPalco(2, 3, true).ativos[0].h);
+    TEST_ASSERT_EQUAL_INT(26, geometriaDoPalco(2, 4, true).ativos[0].h);
+    TEST_ASSERT_EQUAL_INT(5, (int)geometriaDoPalco(3, 5, true).parados.size());
+}
+
+// Quem nao coube vira a contagem, na ultima vaga da lista.
+void test_palco_corta_no_que_cabe(void) {
+    PalcoGeo g = geometriaDoPalco(1, 9, false);
+    TEST_ASSERT_EQUAL_INT(5, (int)g.parados.size());
+    confereAlvo(g.rotulo, 342, 246, 124, 16);
+    g = geometriaDoPalco(2, 5, false);
+    TEST_ASSERT_EQUAL_INT(3, (int)g.parados.size());
+    confereAlvo(g.rotulo, 342, 248, 124, 13);
+    g = geometriaDoPalco(1, 7, true);
+    TEST_ASSERT_EQUAL_INT(5, (int)g.parados.size());
+    confereAlvo(g.rotulo, 14, 430, 292, 24);
+    TEST_ASSERT_EQUAL_INT(PALCO_MAX, (int)geometriaDoPalco(9, 3, false).ativos.size());
+    TEST_ASSERT_EQUAL_INT(PALCO_MAX, (int)geometriaDoPalco(9, 3, true).ativos.size());
+}
+
+// Qualquer combinacao: nada sai da area das sessoes e nada pisa no vizinho — um
+// alvo por cima do outro abriria o terminal da sessao errada.
+void test_palco_nada_sobrepoe_nem_sai_da_area(void) {
+    for (bool emPe : {false, true})
+        for (int n = 0; n <= 8; n++)
+            for (int p = 0; p <= 12; p++) {
+                if (!n && !p) continue;
+                const PalcoGeo g = geometriaDoPalco(n, p, emPe);
+                std::vector<Alvo> v = g.ativos;
+                v.insert(v.end(), g.parados.begin(), g.parados.end());
+                if (g.rotulo.w)  v.push_back(g.rotulo);
+                if (g.apagado.w) v.push_back(g.apagado);
+                TEST_ASSERT_EQUAL(n == 0, g.apagado.w > 0);
+                // Ninguem some calado: ou a sessao tem linha, ou ha a contagem.
+                TEST_ASSERT_TRUE((int)g.parados.size() == p || g.rotulo.w > 0);
+                for (size_t i = 0; i < v.size(); i++) {
+                    const Alvo &a = v[i];
+                    TEST_ASSERT_TRUE(a.w > 0 && a.h > 0);
+                    TEST_ASSERT_TRUE(a.x >= 14 && a.x + a.w <= (emPe ? 306 : 466));
+                    TEST_ASSERT_TRUE(a.y >= (emPe ? 228 : 206) &&
+                                     a.y + a.h <= (emPe ? 456 : 262));
+                    for (size_t j = 0; j < i; j++)
+                        TEST_ASSERT_TRUE(a.x >= v[j].x + v[j].w || v[j].x >= a.x + a.w ||
+                                         a.y >= v[j].y + v[j].h || v[j].y >= a.y + a.h);
+                }
+            }
+}
+
+// ---- A borda dos cartoes acesos ----
+// A luz anda pixel a pixel: o caminho tem que ser continuo, fechado, sem repetir
+// ponto, e cobrir as pontas de cada linha do cartao — senao a borda aparece com
+// falha no canto.
+void test_a_borda_e_um_caminho_fechado_no_contorno(void) {
+    const int casos[][2] = {{192, 56}, {103, 56}, {159, 26}, {159, 16}, {292, 56}};
+    for (const auto &t : casos) {
+        const int w = t[0], h = t[1], P = perimetro(w, h);
+        std::vector<char> visto(w * h, 0);
+        int ai, aj;
+        pontoDaBorda(P - 1, w, h, ai, aj);
+        for (int k = 0; k < P; k++) {
+            int i, j;
+            pontoDaBorda(k, w, h, i, j);
+            TEST_ASSERT_TRUE(i >= 0 && i < w && j >= 0 && j < h);
+            TEST_ASSERT_FALSE(visto[j * w + i]);
+            visto[j * w + i] = 1;
+            TEST_ASSERT_TRUE(abs(i - ai) <= 1 && abs(j - aj) <= 1);
+            ai = i; aj = j;
+        }
+        for (int j = 0; j < h; j++) {
+            TEST_ASSERT_TRUE(visto[j * w + recuoDaBorda(j, h)]);
+            TEST_ASSERT_TRUE(visto[j * w + w - 1 - recuoDaBorda(j, h)]);
+        }
+        for (int i = 0; i < w; i++) {
+            TEST_ASSERT_TRUE(visto[recuoDaBorda(i, w) * w + i]);
+            TEST_ASSERT_TRUE(visto[(h - 1 - recuoDaBorda(i, w)) * w + i]);
+        }
+    }
+}
+
+// No sentido do relogio, a partir do canto de cima a esquerda.
+void test_a_borda_anda_no_sentido_do_relogio(void) {
+    int i, j;
+    pontoDaBorda(0, 192, 56, i, j);
+    TEST_ASSERT_TRUE(i < 8 && j < 8);
+    pontoDaBorda(50, 192, 56, i, j);
+    TEST_ASSERT_EQUAL_INT(0, j);
+    TEST_ASSERT_TRUE(i > 8);
+    pontoDaBorda(perimetro(192, 56) - 20, 192, 56, i, j);
+    TEST_ASSERT_EQUAL_INT(0, i);                       // a volta fecha subindo
 }
 
 // ---- Os dois aneis da primeira tela DEITADA ----
@@ -279,10 +398,15 @@ int main(int, char **) {
     RUN_TEST(test_o_alvo_cobre_a_coluna_inteira_em_altura);
     RUN_TEST(test_nenhum_alvo_escapa_da_tela);
     RUN_TEST(test_o_alvo_da_direita_termina_no_fim_do_card);
-    RUN_TEST(test_cada_cartao_responde_na_sua_faixa);
-    RUN_TEST(test_o_vao_entre_cartoes_nao_responde);
-    RUN_TEST(test_fora_da_lista_nao_responde);
-    RUN_TEST(test_o_que_nao_coube_nao_tem_alvo);
+    RUN_TEST(test_palco_deitado_um_rodando_e_cinco_parados);
+    RUN_TEST(test_palco_deitado_divide_conforme_enche);
+    RUN_TEST(test_palco_sem_parado_ocupa_a_linha);
+    RUN_TEST(test_palco_apagado_nao_sai_do_lugar);
+    RUN_TEST(test_palco_em_pe);
+    RUN_TEST(test_palco_corta_no_que_cabe);
+    RUN_TEST(test_palco_nada_sobrepoe_nem_sai_da_area);
+    RUN_TEST(test_a_borda_e_um_caminho_fechado_no_contorno);
+    RUN_TEST(test_a_borda_anda_no_sentido_do_relogio);
     RUN_TEST(test_linhas_da_fila);
     return UNITY_END();
 }

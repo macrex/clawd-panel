@@ -161,6 +161,19 @@ class TesteCorrigirEstado(unittest.TestCase):
                "api_ms_ts": 130.0, "data": {}}
         self.assertIsNone(api.corrigir_estado(rec, 140.0))
 
+    # ---- bug 3: o turno que começava sem hook ----
+
+    def test_turno_acordado_por_outro_agente_vira_working(self):
+        # A mensagem de outro agente não dispara `UserPromptSubmit`: em 7 dias
+        # foram 339 min de trabalho mostrados como parados. A prova é a resposta
+        # escrita depois do `Stop`.
+        depois = '{"timestamp":"1970-01-01T00:02:10Z",' + ASSIST[1:]
+        rec = {"state": api.IDLE, "event": "Stop", "state_ts": 100.0,
+               "data": {"transcript_path": self.arquivo([depois])}}
+        self.assertEqual(api.corrigir_estado(rec, 140.0), "api-ativa")
+        rec["state_ts"] = 131.0                  # o `Stop` desse turno chegou
+        self.assertIsNone(api.corrigir_estado(rec, 140.0))
+
     # ---- o que a API NÃO tem permissão de deduzir ----
 
     def test_idle_do_hook_nao_e_tocado(self):

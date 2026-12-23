@@ -78,23 +78,6 @@ void fatiasDaBarra(const float *custos, int n, int largura, int minW, int *out) 
     out[ultima] = largura - usado;
 }
 
-// A geometria da lista da primeira tela em pe, espelhada de drawSessoesRetrato.
-// Duplicar tres numeros aqui e o preco de manter o hit-test testavel no PC — a
-// funcao que desenha precisa de canvas e fonte, e arrastar isso para a lib
-// traria o Arduino junto.
-const int LST_Y0    = 228;   // primeiro cartao (topo da lista + 8 de respiro)
-const int LST_PASSO = 44;
-const int LST_ALT   = 40;    // o cartao; os outros 4 px sao o vao
-
-int cartaoSessaoAt(int y, int quantos) {
-    if (quantos <= 0 || y < LST_Y0) return -1;
-    const int i = (y - LST_Y0) / LST_PASSO;
-    if (i >= quantos) return -1;
-    // Dentro do CARTAO, e nao do passo: o vao entre dois cartoes nao responde.
-    if ((y - LST_Y0) - i * LST_PASSO >= LST_ALT) return -1;
-    return i;
-}
-
 int linhaFilaAt(int y, int quantos) {
     if (quantos > FILA_MAX) quantos = FILA_MAX;
     if (quantos <= 0 || y < FILA_Y0) return -1;
@@ -228,4 +211,78 @@ bool gradeCelula(const Grade &g, int i, int total, Alvo &out) {
     out.w = sozinha ? g.larg : larg;
     out.h = alt;
     return true;
+}
+
+PalcoGeo geometriaDoPalco(int ativos, int parados, bool emPe) {
+    PalcoGeo g;
+    const int X = 14, VAO = 4, SEP = 6;     // SEP = entre o palco e a lista
+    const int n = ativos > PALCO_MAX ? PALCO_MAX : ativos;
+    int  vagas;                             // quantos cartoes a lista comporta
+    Alvo vaga;                              // a primeira delas
+    int  linhas;                            // por coluna
+
+    if (emPe) {
+        const int Y = 228, FIM = 456, W = 292, BAIXO = 26, LINHA = 24;
+        // Cartao alto enquanto a lista inteira couber embaixo. Com um so ele e
+        // alto sempre: quem corta e a lista, e a ultima vaga diz quantos sao.
+        const int  lista = parados ? SEP + (LINHA + VAO) * parados - VAO : 0;
+        const bool alto  = n <= 1 ||
+                           n * (PALCO_ALT + VAO) - VAO + lista <= FIM - Y;
+        const int  alt   = alto ? PALCO_ALT : BAIXO;
+        for (int i = 0; i < n; i++)
+            g.ativos.push_back({X, Y + i * (alt + VAO), W, alt});
+        if (!n) g.apagado = {X, Y, W, alt};
+        vaga  = {X, Y + (n ? n : 1) * (alt + VAO) - VAO + SEP, W, LINHA};
+        vagas = linhas = (FIM - vaga.y + VAO) / (LINHA + VAO);
+    } else {
+        // Deitado a lista tem ate duas colunas e o palco fica com o que sobra.
+        const int Y = 206, W = 452, COL = 124;
+        const int cols = !parados ? 0 : parados > 3 && n <= 1 ? 2 : 1;
+        const int larg = W - cols * (COL + SEP);
+        const Grade palco = {X, larg, Y, Y + PALCO_ALT, n > 3 ? VAO : SEP, 0,
+                             n > 3 ? 2 : n};
+        Alvo c;
+        for (int i = 0; i < n; i++)
+            if (gradeCelula(palco, i, n, c)) g.ativos.push_back(c);
+        if (!n) g.apagado = {X, Y, larg, PALCO_ALT};
+        // Numa coluna so, quatro cartoes mais baixos e quase colados.
+        const bool aperta = cols == 1 && parados > 3;
+        vaga   = {X + larg + SEP, Y, COL, aperta ? 13 : 16};
+        linhas = aperta ? 4 : 3;
+        vagas  = cols * linhas;
+    }
+
+    const int passo = vaga.h + (vaga.h < 16 ? 1 : VAO);
+    // Sobrou gente: a ultima vaga vira a contagem. Sobrou vaga: tambem, deitado —
+    // em pe a lista se conta de olho.
+    const int mostra = parados > vagas ? vagas - 1 : parados;
+    for (int i = 0; i < vagas && i <= mostra; i++) {
+        const Alvo v = {vaga.x + i / linhas * (vaga.w + SEP),
+                        vaga.y + i % linhas * passo, vaga.w, vaga.h};
+        if (i < mostra)                                g.parados.push_back(v);
+        else if (parados && (!emPe || parados > mostra)) g.rotulo = v;
+    }
+    return g;
+}
+
+int recuoDaBorda(int i, int n) {
+    static const int CANTO[] = {5, 3, 2, 1, 1};
+    const int d = i < n - 1 - i ? i : n - 1 - i;
+    return d < 5 ? CANTO[d] : 0;
+}
+
+// Cada lado leva o canto que vem antes dele: comeca na diagonal (o ponto 2, que
+// os dois lados dividem) e para um antes da diagonal seguinte.
+int perimetro(int w, int h) { return 2 * (w - 5 + h - 5); }
+
+void pontoDaBorda(int k, int w, int h, int &i, int &j) {
+    int lado = 0;
+    for (; k >= (lado % 2 ? h : w) - 5; lado++) k -= (lado % 2 ? h : w) - 5;
+    const int n = lado % 2 ? h : w, t = k + 2, fundo = recuoDaBorda(t, n);
+    switch (lado) {
+        case 0:  i = t;             j = fundo;         break;
+        case 1:  i = w - 1 - fundo; j = t;             break;
+        case 2:  i = w - 1 - t;     j = h - 1 - fundo; break;
+        default: i = fundo;         j = h - 1 - t;     break;
+    }
 }

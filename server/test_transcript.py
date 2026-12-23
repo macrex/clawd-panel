@@ -168,6 +168,49 @@ def linha_resposta(ts, modelo, entrada=0, saida=0, c5m=0, c1h=0, cread=0,
                       separators=(",", ":"))
 
 
+class TesteRespondeuDepois(unittest.TestCase):
+    """A prova de um turno que começou sem hook (mensagem de outro agente)."""
+
+    PAROU = 1798009027.0                         # 23/12/2026 03:57:07, o Stop real
+
+    def linha(self, segundos, **campos):
+        quando = datetime.datetime.fromtimestamp(self.PAROU + segundos,
+                                                 datetime.timezone.utc)
+        return json.dumps({"timestamp": quando.isoformat().replace("+00:00", "Z"),
+                           **campos}, separators=(",", ":"))
+
+    def resposta(self, segundos, modelo="claude-opus-5-6"):
+        return self.linha(segundos, type="assistant",
+                          message={"role": "assistant", "model": modelo, "content": []})
+
+    def respondeu(self, *linhas):
+        c = escrever(linhas)
+        self.addCleanup(os.unlink, c)
+        return transcript.respondeu_depois(c, self.PAROU)
+
+    def test_resposta_depois_do_stop_prova_o_turno(self):
+        self.assertTrue(self.respondeu(self.resposta(-1), self.resposta(2.6)))
+
+    def test_a_resposta_que_encerrou_o_turno_nao_prova_nada(self):
+        # O `Stop` chega à API depois da última linha do turno que ele encerra.
+        self.assertFalse(self.respondeu(self.resposta(-0.7)))
+
+    def test_o_resumo_de_ausencia_nao_e_turno(self):
+        # Minutos depois de parar o Claude Code resume a conversa: chama a API,
+        # `api_ms` anda, e ninguém está trabalhando.
+        self.assertFalse(self.respondeu(
+            self.resposta(-0.7),
+            self.linha(190, type="system", subtype="away_summary")))
+
+    def test_mensagem_sintetica_nao_e_resposta(self):
+        self.assertFalse(self.respondeu(self.resposta(5, transcript.SINTETICO)))
+
+    def test_sem_prova_devolve_falso(self):
+        self.assertFalse(self.respondeu(ASSIST))          # sem carimbo
+        for c in (None, "", "/nao/existe.jsonl"):
+            self.assertFalse(transcript.respondeu_depois(c, self.PAROU))
+
+
 class TestUso(unittest.TestCase):
     # 2026-08-04T19:00:00Z e as horas seguintes, em epoch.
     T0 = 1785870000.0

@@ -270,5 +270,7 @@ QuadroAnimacao quadroDeAnimacao(const CenaAnimacao &c) {
     q.parcial = c.avancouFaixa || passoNome;
     q.nome    = q.parcial && nomeNaTela;
     q.turma   = q.parcial;
+    // Em pe a tela nova e a principal desenham a mesma lista de sessoes.
+    q.palco   = q.parcial && c.palcoNaTela && c.page <= (c.emPe ? 1 : 0);
     return q;
 }

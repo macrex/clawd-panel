@@ -72,23 +72,6 @@ Lista montarLista(const std::vector<Agent> &agents,
 // conta com passos diferentes, e ela tem uma sutileza: um cabecalho cujo grupo
 // inteiro ficou de fora NAO e desenhado — um titulo sozinho sem nenhuma linha
 // embaixo dele parece defeito.
-// ---- A ordem da lista em pe ----
-// Devolve os INDICES de `agents` na ordem de desenho, com as sessoes BLOQUEADAS
-// no topo e todo o resto na ordem em que a API mandou.
-//
-// POR QUE SO O BLOQUEADO SOBE
-// A lista em pe corta no que cabe (cinco cartoes) e o resto vira "+N". Se a
-// sessao que sobrar for a bloqueada, o painel esconde a unica linha que pede
-// acao — e responder pergunta de agente parado e a razao de este painel
-// existir. Ordenar por estado inteiro faria as sessoes dancarem de lugar a cada
-// poll; promover so `Blocked` mantem a lista parada no caso comum, que e
-// nenhuma bloqueada.
-//
-// A ordem RELATIVA e preservada dentro de cada grupo (ordenacao estavel): duas
-// bloqueadas continuam entre si na ordem da API, e as demais tambem. Sem isso a
-// lista se reembaralharia a cada poll mesmo sem mudanca de estado.
-std::vector<int> ordemComBloqueadosNoTopo(const std::vector<Agent> &agents);
-
 // ---- A ordem da FILA DE ATENCAO (a tela deitada que sobe da primeira) ----
 // O degrau de uma sessao, do que mais pede voce ao que menos pede:
 //   0 ESPERA  — bloqueada, esperando resposta;
@@ -101,10 +84,23 @@ std::vector<int> ordemComBloqueadosNoTopo(const std::vector<Agent> &agents);
 int degrauNaFila(const Agent &a);
 
 // Os INDICES de `agents` na ordem da fila: por degrau, e na ordem da API dentro
-// de cada um. Estavel pelo mesmo motivo de `ordemComBloqueadosNoTopo` — a fila
-// corta em quatro, e uma sessao que nao mudou de estado nao pode trocar de
-// lugar entre polls.
+// de cada um. Estavel porque a fila corta em quatro, e uma sessao que nao mudou
+// de estado nao pode trocar de lugar entre polls.
 std::vector<int> ordemDaFila(const std::vector<Agent> &agents);
+
+// ---- O palco e a lista de parados ----
+// As sessoes em duas partes, em INDICES de `agents`: quem esta em cena (espera
+// voce, depois quem roda) e quem parou — o turno concluido que ninguem viu, e o
+// resto de quem parou agora para quem parou ha mais tempo.
+struct Palco {
+    std::vector<int> ativos, parados;
+};
+Palco dividirPalco(const std::vector<Agent> &agents);
+
+// Terminou ha menos de cinco minutos, ou ninguem viu ainda (`done`, que so o
+// herdr sabe). `hasApiMs` separa quem acabou um turno de quem so abriu.
+const int ACABOU_AGORA_S = 5 * 60;
+bool acabouAgora(const Agent &a);
 
 int cabemLinhas(const std::vector<Linha> &l, int altura,
                 int hCabecalho, int hAgente, int &foraN);

@@ -59,7 +59,7 @@ std::string formatTurno(int seconds);
 // cru — numero que anda sobre payload morto mentiria. -1 atravessa.
 int turnoSegundos(int stateAgeS, uint32_t msDesdePoll, bool congelado);
 
-// O modelo no chip do cartao deitado, em no maximo `cabe` caracteres.
+// O modelo no chip da sessao, em no maximo `cabe` caracteres.
 //
 // O parentese sai sempre ("Opus 5.5 (1M)" -> "Opus 5.5"). Faltando espaco, o
 // corte e em FRONTEIRA DE PALAVRA: por letra, "Opus 5.5" virava "Opus 5", que

@@ -1,5 +1,6 @@
 #include "grupos.h"
 #include <algorithm>
+#include <climits>
 
 namespace grupos {
 
@@ -119,18 +120,6 @@ int cabemLinhas(const std::vector<Linha> &l, int altura,
     return n;
 }
 
-std::vector<int> ordemComBloqueadosNoTopo(const std::vector<Agent> &agents) {
-    std::vector<int> ordem;
-    ordem.reserve(agents.size());
-    // Duas passadas, e nao um sort: a estabilidade sai de graca e nao ha
-    // comparador para errar. A primeira recolhe quem espera, a segunda o resto.
-    for (size_t i = 0; i < agents.size(); i++)
-        if (agents[i].state == AgentState::Blocked) ordem.push_back((int)i);
-    for (size_t i = 0; i < agents.size(); i++)
-        if (agents[i].state != AgentState::Blocked) ordem.push_back((int)i);
-    return ordem;
-}
-
 int degrauNaFila(const Agent &a) {
     if (a.state == AgentState::Blocked) return 0;
     if (a.state == AgentState::Working) return 2;
@@ -141,11 +130,32 @@ int degrauNaFila(const Agent &a) {
 std::vector<int> ordemDaFila(const std::vector<Agent> &agents) {
     std::vector<int> ordem;
     ordem.reserve(agents.size());
-    // Uma passada por degrau, como la em cima: a estabilidade sai de graca.
+    // Uma passada por degrau, e nao um sort: a estabilidade sai de graca.
     for (int d = 0; d <= 3; d++)
         for (size_t i = 0; i < agents.size(); i++)
             if (degrauNaFila(agents[i]) == d) ordem.push_back((int)i);
     return ordem;
+}
+
+Palco dividirPalco(const std::vector<Agent> &agents) {
+    Palco p;
+    for (int i : ordemDaFila(agents)) {
+        const int d = degrauNaFila(agents[i]);
+        (d == 0 || d == 2 ? p.ativos : p.parados).push_back(i);
+    }
+    const auto chave = [&](int i) {
+        const int ha = agents[i].stateAgeS;
+        return std::make_pair(degrauNaFila(agents[i]), ha < 0 ? INT_MAX : ha);
+    };
+    std::stable_sort(p.parados.begin(), p.parados.end(),
+                     [&](int x, int y) { return chave(x) < chave(y); });
+    return p;
+}
+
+bool acabouAgora(const Agent &a) {
+    if (a.state != AgentState::Idle) return false;
+    return a.done || (a.hasApiMs && a.stateAgeS >= 0 &&
+                      a.stateAgeS < ACABOU_AGORA_S);
 }
 
 }   // namespace grupos

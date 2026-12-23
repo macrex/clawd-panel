@@ -16,6 +16,7 @@
 #include "hora.h"
 #include "semanas.h"
 #include "acao.h"      // paginaDeBicho: a mesma regra do laco
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 
@@ -44,8 +45,8 @@ const uint16_t CARD    = RGB565(26, 30, 38);
 const uint16_t FG      = RGB565(235, 238, 242);
 const uint16_t MUTED   = RGB565(130, 140, 155);
 const uint16_t TRACK   = RGB565(48, 54, 66);
-// UM degrau acima do CARD, e so um. E o fundo de cada sessao na lista em pe,
-// onde a linha virou um objeto proprio (ver drawSessoesRetrato). Mais claro que
+// UM degrau acima do CARD, e so um. E o fundo de cada linha da fila (ver
+// drawLinhaFila), que e um objeto proprio. Mais claro que
 // isto e a linha comeca a competir com o card que a contem; menos, e o degrau
 // some na tela e o cartao deixa de existir.
 const uint16_t SUBCARD = RGB565(34, 39, 50);
@@ -154,7 +155,7 @@ uint16_t misturar(uint16_t a, uint16_t b, int num, int den) {
 // A faixa diz QUAL linha; o traco e o que ainda se ve de longe, porque 8% de
 // teal sobre o card e quase o card.
 // `base` e a cor sobre a qual a marca mistura. Por padrao e o CARD, que e o
-// fundo de quase toda linha; a tela em pe passa o SUBCARD, porque la a linha
+// fundo de quase toda linha; a fila passa o SUBCARD, porque la a linha
 // tem um fundo proprio e misturar contra o CARD deixaria a marca mais ESCURA
 // que a linha que ela deveria realcar.
 // `raio` maior que zero = a linha e um CARTAO de canto redondo, e o realce tem
@@ -635,9 +636,9 @@ void drawCard(Arduino_Canvas *g, int x, int y, int w, int h,
 // 140 ms (~45% de CPU) para animar 10 px, porque a bolinha fica fora da faixa
 // que o flush de prefixo alcanca. Quem puxa o olho e o selo do rodape, que
 // anima o alert por ~9 ms o quadro.
-// A cor de um estado, sem desenhar nada. Existe porque a tela em pe passou a
+// A cor de um estado, sem desenhar nada. Existe porque a fila passou a
 // dizer o estado com uma FAIXA e nao com uma bolinha, e as duas formas nao
-// podem divergir de cor — a bolinha da tela deitada e a faixa da em pe sao a
+// podem divergir de cor — a bolinha da lista e a faixa da fila sao a
 // mesma informacao.
 uint16_t corDoEstado(AgentState st, bool done) {
     if (g_stale) return MUTED;
@@ -1103,7 +1104,7 @@ const int H_CAB = 16;
 // que alfa 0 devolva exatamente TRACK — decompor so um deles deixava franja de
 // um degrau em volta de cada icone.
 // `fundo` e a cor sobre a qual o icone assenta. Por padrao e o TRACK da faixa
-// de cabecalho; a lista em pe passa o SUBCARD, porque la o icone mora dentro do
+// de cabecalho; a fila passa o SUBCARD, porque la o icone mora dentro do
 // cartao da sessao — misturar contra o fundo errado devolve exatamente a franja
 // de um degrau que este cuidado existe para evitar.
 uint16_t misturaNaFaixa(uint16_t cor, uint8_t a, uint16_t fundo = TRACK) {
@@ -1121,7 +1122,7 @@ uint16_t misturaNaFaixa(uint16_t cor, uint8_t a, uint16_t fundo = TRACK) {
 // O icone de um fornecedor, na cor da marca, com o meio-tom da mascara.
 void drawIconeProvedor(Arduino_Canvas *g, int x, int y,
                        const provedores::Icone &ic, uint16_t cor,
-                       uint16_t fundo = TRACK) {
+                       uint16_t fundo = TRACK, int esc = 1) {
     for (int r = 0; r < ic.h; r++)
         for (int c = 0; c < ic.w; c++) {
             // Os arredondamentos da reducao deixam lixo de 1 ou 2 no fundo
@@ -1129,7 +1130,8 @@ void drawIconeProvedor(Arduino_Canvas *g, int x, int y,
             // volta para TRACK) e so custa chamada; o corte tambem garante que
             // o retangulo do icone nao pise no fundo da faixa.
             const uint8_t a = ic.alfa[r * ic.w + c];
-            if (a >= 8) g->drawPixel(x + c, y + r, misturaNaFaixa(cor, a, fundo));
+            if (a >= 8) g->fillRect(x + c * esc, y + r * esc, esc, esc,
+                                    misturaNaFaixa(cor, a, fundo));
         }
 }
 
@@ -1975,12 +1977,6 @@ const int R_LIM_W      = 143;
 const int GAP_RODAPE   = 6;
 const int R_LIM_GAP    = 6;      // 14 + 143 + 6 + 143 + 14 = 320
 const int R_SES_Y      = R_LIM_Y + R_LIM_H + 8;                 // 220
-const int R_SES_FIM    = 456;
-// O passo de um cartao de sessao. Constante, e nao numero solto, porque ele e
-// lido em DOIS lugares que precisam concordar: quem desenha a lista e o
-// hit-test que diz em qual cartao o dedo caiu. Divergirem significa abrir o
-// terminal da sessao errada, e nada na tela denunciaria.
-const int R_SES_PASSO  = 44;
 const int R_STATUS_Y   = 462;
 
 // O alvo do gesto de girar: o canto do bicho, com folga larga. Vale nas duas
@@ -2197,15 +2193,6 @@ void drawColunaLimite(Arduino_Canvas *g, int x, int y, int w, int h,
     g->setFont();
 }
 
-// As sessoes em LINHA UNICA — e e por isso que em pe cabem sete em vez de
-// quatro.
-//
-// Deitado a sessao precisa de duas linhas porque o card tem 141 px: o repo em
-// corpo 2 sozinho ja come 108 deles. Em pe o card tem 292, entao repo, chips e
-// a barra de contexto cabem lado a lado e o passo cai de 38 para 26 px.
-//
-// A cascata de corte e a mesma de la: cada chip so entra se couber ate o limite,
-// e o `xLimite` para aqui antes da barra, que e o elemento que nunca sai.
 // A FAIXA DE ESTADO na borda esquerda de um cartao arredondado.
 //
 // Um `fillRect` reto aqui era o defeito visivel: o cartao curva no canto e a
@@ -2232,298 +2219,13 @@ void drawFaixaEstado(Arduino_Canvas *g, int x, int y, int w, int h, int r,
     }
 }
 
-// Um contador de linhas em no maximo CINCO caracteres, sinal incluso.
-//
-// MEDIDO, e nao estimado: a fileira de baixo do cartao e toda em grade (6 px
-// por caractere), e o pior caso real — chip "Opus 5 (1M)" mais "XHigh" — termina
-// em x=192 com o percentual do contexto comendo a ponta direita a partir de 264.
-// Sobram 72 px para os dois numeros. Sem abreviar, uma sessao de cinco digitos
-// de cada lado ("+12345 -1234") pede 76 e o `drawChip` do esforco simplesmente
-// nao desenha — o effort sumiria em silencio nas sessoes mais produtivas, que
-// sao justamente as que se quer olhar.
-//
-// Com o k, o teto e "+999k" / "-999k": 30 px cada, 64 com o vao, e sobra folga.
+// Um contador de linhas em no maximo CINCO caracteres, sinal incluso: "+999k".
 void contadorCurto(char *buf, size_t cap, char sinal, int v) {
     if (v < 0) v = 0;
     if (v < 1000)        snprintf(buf, cap, "%c%d", sinal, v);
     else if (v < 10000)  snprintf(buf, cap, "%c%d.%dk", sinal, v / 1000,
                                   (v % 1000) / 100);
     else                 snprintf(buf, cap, "%c%dk", sinal, v / 1000);
-}
-
-// SEM MOLDURA EXTERNA, e essa e a diferenca desta versao.
-//
-// Desde que cada sessao virou um cartao proprio, o cartao que os continha nao
-// fazia trabalho nenhum: desenhava uma borda em volta de objetos que ja tinham
-// borda, e a parte dele que sobrava era o vao vazio embaixo da lista — ~110 px
-// de moldura com nada dentro, que lia como erro. Sem ele o vazio e fundo, e
-// fundo vazio nao parece erro; de quebra os cartoes vao de margem a margem e
-// ganham 12 px de largura.
-//
-// SEM rotulo e SEM total, como antes: o que a lista e ja e obvio, e quantas
-// existem esta no "+N" do rodape somado ao que esta na tela.
-void drawSessoesRetrato(Arduino_Canvas *g, int x, int y, int w, int h,
-                        const Status &s) {
-    if (s.agents.empty()) {
-        g->setTextColor(MUTED);
-        g->setTextSize(2);
-        g->setCursor(x + 12, y + 20);
-        g->print("-");
-        return;
-    }
-
-    // 44 e nao 26: as colunas de limite devolveram 46 px a este card, e a linha
-    // passou a ser um OBJETO em vez de uma faixa. Em 26 px o nome, os chips e a
-    // ponta direita disputavam a mesma faixa horizontal de 292 px e o nome
-    // perdia — "kubernetes-ind..." era o resultado tipico. Em dois andares o
-    // nome tem 180 px so para ele e o esforco passa a caber sempre.
-    const int passo = R_SES_PASSO;
-
-    // SEM CABECALHO DE GRUPO nesta tela. O agrupamento por CLI existia para
-    // dizer de que ferramenta cada sessao e, e custava 16 px por grupo mais a
-    // quebra visual entre eles — com dois provedores, 32 px, quase uma sessao
-    // inteira. O icone do fornecedor no comeco da segunda linha diz a mesma
-    // coisa por sessao, em 12 px que ja estavam vazios, e a lista volta a ser
-    // uma lista: cinco cartoes iguais, sem degraus.
-    //
-    // O PLANO DA CONTA saiu junto — ele morava no cabecalho e nao tem por que
-    // se repetir em toda linha. Ele continua na tela deitada, que mantem os
-    // grupos.
-    //
-    // A ordem e a da API, com UMA excecao: quem esta bloqueado sobe para o topo.
-    // A lista corta no que cabe e o resto vira "+N"; se a sessao que sobrar for
-    // a bloqueada, o painel esconde a unica linha que pede acao — e responder
-    // pergunta de agente parado e a razao de este painel existir. Ver
-    // `grupos::ordemComBloqueadosNoTopo`, que e estavel: nada mais muda de
-    // lugar, e no caso comum (nenhuma bloqueada) a lista fica exatamente como
-    // a API mandou.
-    const int y0 = y + 8;
-
-    const std::vector<int> ordem = grupos::ordemComBloqueadosNoTopo(s.agents);
-    const int cabem = (h - (y0 - y)) / passo;
-    const int n     = (int)ordem.size() < cabem ? (int)ordem.size() : cabem;
-    const int fora  = (int)ordem.size() - n;
-
-    // A geometria do sub-cartao. `SC_X` e a margem dele dentro do card, e a
-    // faixa de estado nasce nessa mesma coluna — a faixa E a borda esquerda do
-    // cartao, e nao um enfeite encostado nela.
-    const int SC_X    = x;                     // sem moldura: margem a margem
-    const int SC_W    = w;
-    const int SC_H    = passo - 4;             // 4 px de respiro entre cartoes
-    // 8, o MESMO raio dos cards de SESSAO e SEMANA logo acima. Era 6, e o
-    // degrau entre os dois aparecia: dois arredondamentos diferentes na mesma
-    // tela leem como descuido, nao como hierarquia.
-    const int SC_R    = 8;
-    const int FAIXA_W = 3;
-    const int TXT_X   = SC_X + 12;             // depois da faixa, com folga
-    const int DIR     = SC_X + SC_W - 8;       // a ponta direita util
-    // O trilho do contexto abre na MESMA coluna do conteudo, e nao 4 px antes.
-    // Na direita ele ja terminava alinhado com o percentual; na esquerda comecava
-    // colado na faixa de estado, e a barra parecia sair de dentro dela em vez de
-    // ser a base do cartao. Agora as duas pontas batem com o que esta acima.
-    const int TRILHO_X = TXT_X;
-
-    int ly = y0;
-    for (int i = 0; i < n; i++) {
-        const Agent &a = s.agents[ordem[i]];
-
-        // O CARTAO DA SESSAO. Um degrau acima do card que o contem — ver
-        // SUBCARD. Ele resolve o que a linha de dois andares deixava em aberto:
-        // sem fundo proprio, o segundo andar de uma sessao se lia como o
-        // primeiro da seguinte.
-        g->fillRoundRect(SC_X, ly, SC_W, SC_H, SC_R, SUBCARD);
-
-        // As marcas de turno novo e concluido misturam contra o SUBCARD, que e
-        // o fundo real desta linha agora.
-        drawNovoLinha(g, a.novo, SC_X, ly, SC_W, SC_H, SUBCARD, SC_R);
-        drawAvisoLinha(g, a.done, SC_X, ly, SC_W, SC_H, SUBCARD, SC_R);
-
-        // A FAIXA DE ESTADO substitui a bolinha. Sao 3x36 px contra os 10 de
-        // diametro do ponto: a diferenca entre ambar e verde a dois metros
-        // deixa de ser chute, e este painel vive a essa distancia. A cor e
-        // exatamente a da bolinha da tela deitada (ver corDoEstado).
-        drawFaixaEstado(g, SC_X, ly, FAIXA_W, SC_H, SC_R,
-                        corDoEstado(a.state, a.done));
-
-        // ANDAR DE CIMA: o nome, e o turno na ponta.
-        //
-        // A DejaVu da flash tem UM corpo (~10 px) e o Arduino_GFX so escala por
-        // inteiro, entao 13 px nao existe — o degrau seguinte seria 20, que
-        // dominaria o cartao. O que esta forma compra para o nome nao e corpo,
-        // e VAO: 180 px contra os 106 da faixa antiga, e o corte por medida
-        // passa a caber quase tudo.
-        g->setFont(&DejaVuSans7pt7b);
-        g->setTextSize(1);
-        g->setTextColor(fgColor());
-        const int limNome = DIR - 40 - TXT_X;   // 40 px reservados ao turno
-        std::string nome = a.repo;
-        int16_t nx1, ny1; uint16_t nw, nh;
-        while (!nome.empty()) {
-            g->getTextBounds(nome.c_str(), 0, 0, &nx1, &ny1, &nw, &nh);
-            if ((int)nw <= limNome) break;
-            nome.pop_back();
-        }
-        g->setCursor(TXT_X, ly + 15);
-        g->print(nome.c_str());
-        g->setFont();
-
-        // O turno cronometrado, alinhado a direita do cartao. Mesmo contador do
-        // terminal do Claude Code: o valor chega PRONTO do laco principal
-        // (last.agents[].turnoS), extrapolado entre polls e protegido contra
-        // andar para tras — ver turnoMonotonico.
-        //
-        // Terminado o turno o numero NAO some: para onde parou e fica em cinza,
-        // dizendo quanto durou a ultima execucao. Cor viva e o que esta
-        // acontecendo, cinza e o que ja aconteceu.
-        if (a.turnoS >= 0) {
-            const std::string t = formatTurno(a.turnoS);
-            const uint16_t cor = a.state == AgentState::Working ? H_WORKING
-                               : a.state == AgentState::Blocked ? H_BLOCKED
-                                                                : MUTED;
-            g->setTextColor(g_stale ? MUTED : cor);
-            g->setTextSize(1);
-            g->setCursor(DIR - (int)t.size() * 6, ly + 6);
-            g->print(t.c_str());
-        }
-
-        // ANDAR DE BAIXO: o icone da CLI, os chips, e o contexto na ponta.
-        // O QUE A SESSAO PRODUZIU, entre os chips e o percentual do contexto.
-        //
-        // Tres sessoes abertas no mesmo modelo e no mesmo estado se desenhavam
-        // identicas, e duas delas tinham escrito ~2.400 linhas enquanto a
-        // terceira nao tinha escrito nenhuma. `state` diz o que a sessao esta
-        // fazendo AGORA; isto diz o que ela ja fez, e e a distincao que faltava
-        // numa tela de cinco.
-        //
-        // Verde e vermelho nao sao convencao nova: e a de todo diff. Sao
-        // contadores CUMULATIVOS da sessao (nao do dia), e o Codex nao os
-        // publica — `hasLines` falso deixa o vao vazio, como o contexto ausente
-        // ja deixa o "-" no lugar do numero.
-        char prod[12] = "", prodMenos[12] = "";
-        int prodW = 0, prodMenosW = 0;
-        if (a.hasLines) {
-            contadorCurto(prod, sizeof(prod), '+', a.linesAdded);
-            contadorCurto(prodMenos, sizeof(prodMenos), '-', a.linesRemoved);
-            prodW      = (int)strlen(prod) * 6;
-            prodMenosW = (int)strlen(prodMenos) * 6;
-        }
-        // O percentual do contexto ocupa a ponta direita desta fileira; o
-        // trilho dele mora na base do cartao (ver abaixo). Os chips param antes
-        // da producao, que por sua vez para antes do numero.
-        const int xProd = DIR - 26 - 8;
-        const int xLim  = prodW ? xProd - prodW - prodMenosW - 10 : xProd;
-        int cx = TXT_X;
-
-        // O ICONE DO FORNECEDOR abre a linha — e o que sobrou do cabecalho de
-        // grupo. Ele mistura contra o SUBCARD e nao contra o TRACK da faixa:
-        // com o fundo errado, o meio-tom da mascara deixa uma franja de um
-        // degrau em volta de cada icone (ver misturaNaFaixa).
-        //
-        // Identificador sem arte propria cai na lhama do Ollama (ver
-        // provedores::iconeDe) — nao ha texto de reserva aqui, porque o nome da
-        // CLI escrito custaria os 36 px que o icone resolve em 12.
-        {
-            const provedores::Icone ic = provedores::iconeDe(a.agent);
-            if (ic.w) {
-                drawIconeProvedor(g, cx, ly + 19 + (14 - ic.h) / 2, ic,
-                                  g_stale ? MUTED : provedores::corDe(a.agent),
-                                  SUBCARD);
-                cx += ic.w + 8;
-            }
-        }
-
-        // CHIPS, e nao texto separado por pontos. A alternativa foi medida
-        // somando o xAdvance da DejaVu contra a grade: "WIN . Opus 5 (1M) .
-        // XHigh" sai em 189 px em texto e 146 px em chip. A grade gasta 6 px
-        // fixos por caractere, a proporcional gasta mais, e cada separador
-        // custa 17 px — mais que os 8 px de borda de um chip inteiro. O texto
-        // solto parecia mais limpo e era mais largo.
-        {
-            const int cwo = drawChip(g, cx, ly + 20, tagDe(a.tag),
-                                     corDaTag(a.origem), xLim);
-            if (cwo) cx += cwo + 4;
-        }
-        const int cw = drawChipCortando(g, cx, ly + 20, a.model, fgColor(), xLim);
-        if (cw) cx += cw + 4;
-        // O esforco POR EXTENSO enquanto couber. A abreviacao (XH, Mx, Hi)
-        // existe para a linha de 26 px da tela deitada, onde o chip inteiro nao
-        // entra; aqui "XHigh" e uma palavra que se le, enquanto "XH" precisa
-        // ser decifrada. O drawChip devolve 0 quando nao cabe, entao a queda
-        // para a forma curta e o proprio retorno.
-        if (!drawChip(g, cx, ly + 19, a.effort, C_YELL, xLim))
-            drawChip(g, cx, ly + 20, effortCurto(a.effort), C_YELL, xLim);
-
-        // O CONTEXTO ATRAVESSA O CARTAO. A barrinha de 44 px na ponta direita
-        // existia porque a barra precisa de posicao FIXA para as sessoes serem
-        // comparaveis entre si — e essa posicao fixa deixava ~40 px de vazio
-        // entre ela e os chips. Na base do cartao ela e as duas coisas: fixa
-        // (mesma origem e mesma largura em toda linha, entao ainda se comparam)
-        // e larga, e o vazio some porque nao ha mais o que ficar entre elas.
-        //
-        // De 44 para 252 px de resolucao. Antes, 8% e 34% eram dois tracinhos
-        // de comprimento parecido; agora as linhas alinhadas leem como um
-        // grafico de barras deitado, e a que esta enchendo o contexto acende
-        // sozinha — a cor continua sendo a do nivel que a API manda.
-        //
-        // 3 px de altura e o trilho bem apagado, de proposito: a faixa de
-        // estado ja e a cor forte do cartao, e duas cores fortes por cartao
-        // seria uma lista listrada.
-        // PILULA, como as barras dos cards de limite: `fillRoundRect` de raio
-        // metade da altura nas duas pontas, e nao uma linha reta. O piso e o
-        // mesmo de `drawBar` — preenchimento menor que a altura nao vira pilula
-        // e sumiria, entao 1% aparece como um ponto, e ponto e informacao.
-        // 2 px. E o trilho DO CONTEXTO, e nao as barras de SESSAO e SEMANA la em
-        // cima, que continuam em 8 — ali a barra e o assunto do card, aqui ela e
-        // o rodape de um cartao de 40 px que ja carrega nome e chips.
-        //
-        // A conta da altura: nome ate ~17, chips de 19 a 33, trilho em 35 e 36.
-        // Sobram 3 px ate a base. Foi de 4 para 3 e de 3 para 2 na placa — em 4
-        // o trilho encostava no pe do cartao e lia como a borda dele; em 3 ainda
-        // pesava mais que a linha de texto acima.
-        const int trilhoW = DIR - TRILHO_X;
-        const int TR_H    = 2;
-        const int TR_Y    = ly + 35;
-        g->fillRoundRect(TRILHO_X, TR_Y, trilhoW, TR_H, TR_H / 2, TRACK);
-        if (a.hasContext && a.contextPct > 0) {
-            int fill = trilhoW * a.contextPct / 100;
-            if (fill < TR_H) fill = TR_H;
-            g->fillRoundRect(TRILHO_X, TR_Y, fill, TR_H, TR_H / 2,
-                             colorOf(a.level));
-        }
-        if (prodW) {
-            g->setTextSize(1);
-            g->setTextColor(g_stale ? MUTED : C_GREEN);
-            g->setCursor(xProd - prodMenosW - 4 - prodW, ly + 22);
-            g->print(prod);
-            g->setTextColor(g_stale ? MUTED : C_RED);
-            g->setCursor(xProd - prodMenosW, ly + 22);
-            g->print(prodMenos);
-        }
-
-        {
-            // O numero sobe para a fileira dos chips: la ele nao disputa altura
-            // com nada, e o trilho fica inteiro.
-            char buf[8];
-            if (a.hasContext) snprintf(buf, sizeof(buf), "%d%%", a.contextPct);
-            else              snprintf(buf, sizeof(buf), "-");
-            g->setTextColor(a.hasContext ? MUTED : TRACK);
-            g->setTextSize(1);
-            g->setCursor(DIR - (int)strlen(buf) * 6, ly + 22);
-            g->print(buf);
-        }
-
-        ly += passo;
-    }
-
-    // `fora` conta sessoes que nao couberam — e agora ele conta certo por
-    // construcao, porque nao ha mais cabecalho nenhum na lista para ser somado
-    // por engano.
-    if (fora > 0) {
-        g->setTextColor(MUTED);
-        g->setTextSize(1);
-        g->setCursor(x + 12, ly + 3);
-        g->printf("+%d", fora);
-    }
 }
 
 // A turma EM PE, na faixa do topo, limpa e redesenhada, com a divisoria de
@@ -3379,6 +3081,388 @@ void drawFableRetrato(Arduino_Canvas *g, const Status &s) {
     if (fill > 0) g->fillRoundRect(bx, FABLE_Y + 1, fill, 3, 1, cor);
 }
 
+// ====================================================================
+//  O PALCO E A LISTA (as sessoes, nas duas orientacoes)
+// ====================================================================
+//
+// RODANDO E LUZ: um brilho atras do Claude, ele andando, e um ponto de luz dando
+// a volta na borda. Quem espera voce e o mesmo cartao em vermelho e PARADO, so o
+// tempo anda. Quem parou e um cartao pequeno e apagado.
+//
+// Os dois ja foram o mesmo cartao com uma faixa de 3 px na borda, e nao dava para
+// ver quem rodava. Depois o aceso foi CHEIO da cor do estado, e ela engolia o
+// Claude, o modelo e o esforco. A geometria, e quem entra em cada parte, moram em
+// lib/layout e lib/grupos.
+const uint16_t LUZ      = RGB565(255, 179, 148);   // a cabeca do ponto de luz
+const uint16_t BRASA    = RGB565(240, 138, 102);   // o tempo de quem roda
+const uint16_t ROSADO   = RGB565(255, 143, 136);   // o de quem espera voce
+const uint16_t CLARO    = RGB565(163, 172, 185);   // se le, sem disputar
+const uint16_t F_PARADO = RGB565( 18,  22,  30);   // o cartao de quem parou
+const uint16_t T_PARADO = RGB565( 30,  34,  45);   // e o trilho dele
+const int      APAGA    = 52;       // quanto da cor sobra em quem parou, em %
+const uint32_t VOLTA_MS = 3400;     // uma volta da luz na borda
+const uint32_t PASSO_MS = 300;      // uma pose do Claude andando
+
+// O Claude em 16x10, um bit por pixel: de pe (a mesma arte de provedores.cpp), no
+// outro passo e dormindo. O MINI, de 9x5, e o do cartao de quem parou.
+enum Pose { DE_PE, PASSO, DORMINDO };
+const uint16_t CLAUDE_POSE[][10] = {
+    {0x3FFC, 0x3FFC, 0x37EC, 0x37EC, 0xFFFF, 0xFFFF, 0x3FFC, 0x3FFC, 0x1428, 0x1428},
+    {0x3FFC, 0x3FFC, 0x37EC, 0xF7EF, 0xFFFF, 0x3FFC, 0x3FFC, 0x3FFC, 0x0A50, 0x0A50},
+    {0x3FFC, 0x3FFC, 0x3FFC, 0x27E4, 0xFFFF, 0xFFFF, 0x3FFC, 0x3FFC, 0x1428, 0x1428},
+};
+const uint16_t CLAUDE_MINI[5] = {0x0FE, 0x0BA, 0x1FF, 0x0FE, 0x044};
+
+// Com o dado velho tudo perde a cor.
+uint16_t viva(uint16_t cor) { return g_stale ? MUTED : cor; }
+
+// So o forasteiro se anuncia: agente local nao ganha marca (ver ROXO_PC2).
+bool deFora(const Agent &a) { return a.origem && !tagDe(a.tag).empty(); }
+
+bool ehClaude(const Agent &a) { return a.agent.empty() || a.agent == "claude"; }
+
+// Sem modelo publicado, de onde a sessao e: o app do Claude nao tem statusline.
+std::string modeloDe(const Agent &a) {
+    if (!a.model.empty()) return a.model;
+    return ehClaude(a) ? "app Claude" : provedores::nomeDe(a.agent);
+}
+
+void drawBits(Arduino_Canvas *g, int x, int y, const uint16_t *linhas, int w,
+              int h, int esc, uint16_t cor) {
+    for (int r = 0; r < h; r++)
+        for (int c = 0; c < w; c++)
+            if (linhas[r] >> (w - 1 - c) & 1)
+                g->fillRect(x + c * esc, y + r * esc, esc, esc, cor);
+}
+
+// O bicho da sessao, numa caixa de 16x10 na escala `esc`. So o Claude tem pose; as
+// outras CLIs entram com o icone delas, centrado na mesma caixa.
+void drawBicho(Arduino_Canvas *g, int x, int y, int esc, const Agent &a,
+               Pose pose, uint16_t cor, uint16_t fundo) {
+    if (ehClaude(a)) {
+        drawBits(g, x, y, CLAUDE_POSE[pose], 16, 10, esc, cor);
+        return;
+    }
+    const provedores::Icone ic = provedores::iconeDe(a.agent);
+    drawIconeProvedor(g, x + (16 - ic.w) * esc / 2, y + (10 - ic.h) * esc / 2,
+                      ic, cor, fundo, esc);
+}
+
+// Texto na fonte corrente.
+void escrever(Arduino_Canvas *g, int x, int y, const std::string &t, uint16_t cor) {
+    g->setTextColor(cor);
+    g->setCursor(x, y);
+    g->print(t.c_str());
+}
+
+// O nome cortado por MEDIDA na fonte corrente.
+void printNome(Arduino_Canvas *g, int x, int y, const Agent &a, int larg,
+               uint16_t cor) {
+    std::string nome = a.repo.empty() ? "-" : a.repo;
+    int16_t x1, y1; uint16_t nw, nh;
+    while (!nome.empty()) {
+        g->getTextBounds(nome.c_str(), 0, 0, &x1, &y1, &nw, &nh);
+        if ((int)nw <= larg) break;
+        nome.pop_back();
+    }
+    escrever(g, x, y, nome, cor);
+}
+
+// O contexto num fio na base do cartao.
+void drawTrilho(Arduino_Canvas *g, int x, int y, int w, int h, const Agent &a,
+                uint16_t trilho, uint16_t cor) {
+    g->fillRect(x, y, w, h, trilho);
+    if (!a.hasContext || a.contextPct <= 0) return;
+    const int cheio = w * std::min(a.contextPct, 100) / 100;
+    g->fillRect(x, y, cheio < 2 ? 2 : cheio, h, cor);
+}
+
+// ---- O cartao aceso ----
+const int PALCO_LARGO = 190;     // daqui para cima o Claude dobra de tamanho
+
+// O fundo do cartao: um degrade escuro e, por cima, o brilho atras do Claude. A
+// conta e em 8 bits por canal — em 565 as duas misturas viram degraus —, e sem
+// divisao por pixel: medido na placa, com elas um cartao grande custava 29 ms.
+struct Fundo {
+    uint16_t luz;
+    int      x0, y0, fim;            // o centro do brilho, e onde ele acaba
+    float    ix, iy, passo;          // 1/raio^2 nos dois eixos, 1/altura
+    float    r, g, b;
+
+    Fundo(const Alvo &c, uint16_t cor) : luz(cor) {
+        const bool  alto = c.h >= PALCO_ALT;
+        const float rx = alto ? 75 : 45, ry = alto ? 55 : 26;
+        x0    = alto && c.w >= PALCO_LARGO ? 27 : 16;
+        y0    = c.h / 2;
+        fim   = x0 + (int)rx;
+        ix    = 1 / (rx * rx);
+        iy    = 1 / (ry * ry);
+        passo = 1.0f / (c.h - 1);
+        r = (cor >> 11) * 255 / 31;
+        g = (cor >> 5 & 0x3F) * 255 / 63;
+        b = (cor & 0x1F) * 255 / 31;
+    }
+
+    // A cor no ponto (i, j) do cartao.
+    uint16_t em(int i, int j) const {
+        const float dx = i - x0, dy = j - y0, t = j * passo;
+        const float k  = 1 - dx * dx * ix - dy * dy * iy;
+        const float f  = k > 0 ? k * k * 0.34f : 0;
+        const auto canal = [&](float topo, float queda, float brilho) {
+            const float v = topo - queda * t;
+            return (int)(v + (brilho - v) * f);
+        };
+        return RGB565(canal(38, 13, r), canal(42, 14, g), canal(58, 19, b));
+    }
+};
+
+// Um pedaco do fundo, em coordenadas do cartao. Coluna por coluna, que e como o
+// framebuffer esta deitado: linha por linha, um cartao da largura da tela perdia o
+// cache a cada pixel.
+void pintarFundo(Arduino_Canvas *g, const Alvo &c, const Fundo &f, int x, int y,
+                 int w, int h) {
+    uint16_t liso[PALCO_ALT];            // fora do brilho cada linha e de uma cor so
+    for (int j = y; j < y + h; j++) liso[j] = f.em(f.fim, j);
+    for (int i = x; i < x + w; i++) {
+        const int corte = recuoDaBorda(i, c.w);
+        const int fim   = std::min(y + h, c.h - corte);
+        for (int j = std::max(y, corte); j < fim; j++)
+            g->writePixelPreclipped(c.x + i, c.y + j,
+                                    i < f.fim ? f.em(i, j) : liso[j]);
+    }
+}
+
+// O instante do ultimo quadro da luz (ver drawAtivos).
+uint32_t g_luzMs = 0;
+
+// A borda: um fio na cor do estado e, em quem roda, o ponto de luz que da a volta
+// com a cauda atras. `vez` defasa os cartoes; em passo eles piscariam juntos.
+// Com `soLuz`, so o trecho que a luz ocupa ou acabou de deixar — e a volta inteira
+// depois de uma pausa, que deixa a cauda antiga fora desse trecho.
+void drawBorda(Arduino_Canvas *g, const Alvo &c, const Fundo &f, int fio,
+               bool anda, int vez, bool soLuz) {
+    const int total  = perimetro(c.w, c.h);
+    const int cauda  = total * 3 / 10;
+    const int cabeca = (int)((millis() + vez * VOLTA_MS * 3 / 8) % VOLTA_MS *
+                             total / VOLTA_MS);
+    // `atras` = a distancia ate a cabeca.
+    const bool seguida = soLuz && millis() - g_luzMs < VOLTA_MS / 10;
+    const int  n       = seguida ? cauda + total / 8 : total;
+    for (int atras = 0; atras < n; atras++) {
+        int i, j;
+        pontoDaBorda((cabeca - atras + total) % total, c.w, c.h, i, j);
+        // O segundo fio, por dentro, engrossa a luz perto da cabeca.
+        const int i2 = i + (i < 5 ? 1 : i > c.w - 6 ? -1 : 0);
+        const int j2 = j + (j < 5 ? 1 : j > c.h - 6 ? -1 : 0);
+        uint16_t fora   = misturar(f.em(i, j), f.luz, fio, 100);
+        uint16_t dentro = f.em(i2, j2);
+        if (anda && atras < cauda) {
+            // Em %: cai mais depressa perto da cabeca.
+            const int u = 100 - 100 * atras / cauda;
+            const int q = u * (40 + u * 60 / 100) / 100;
+            fora   = misturar(fora, misturar(f.luz, LUZ, q, 100),
+                              std::min(100, q * 13 / 10), 100);
+            dentro = misturar(dentro, LUZ, q * q / 130, 100);
+        }
+        g->writePixelPreclipped(c.x + i, c.y + j, fora);
+        g->writePixelPreclipped(c.x + i2, c.y + j2, dentro);
+    }
+}
+
+// Um cartao aceso, em tres tamanhos: alto (56 px), de duas linhas (26) e de uma
+// (16). `soLuz` e o quadro de animacao: so o que anda — o Claude, o tempo e a
+// borda —, por cima do que o desenho completo ja deixou na tela.
+void drawAceso(Arduino_Canvas *g, const Alvo &c, const Agent &a, int vez,
+               bool soLuz) {
+    const bool espera = a.state == AgentState::Blocked;
+    const bool anda   = !espera && !g_stale;
+    const bool alto   = c.h >= PALCO_ALT;
+    const bool largo  = alto && c.w >= PALCO_LARGO;
+    const Fundo fundo(c, viva(espera ? C_RED : LARANJA));
+
+    // Onde cada parte mora, em coordenadas do cartao.
+    const int esc = largo ? 2 : 1;
+    const int bx  = largo ? 11 : alto ? 8 : 7;
+    const int by  = largo ? 18 : alto ? 24 : (c.h - 10) / 2;
+    const int tx  = largo ? 52 : alto ? 8 : 29;
+    const int dir = c.w - (largo ? 9 : 7);
+    const int yT  = alto ? 39 : 4;
+
+    const std::string ctx = a.hasContext ? std::to_string(a.contextPct) + "%" : "";
+    const int xCtx = dir + 1 - (int)ctx.size() * 6;
+
+    // O tempo, com o estado por extenso quando sobra largura.
+    std::string tempo = a.turnoS >= 0 ? formatTurno(a.turnoS) : "";
+    int xT = dir + 1 - (int)tempo.size() * 6;
+    if (alto) {
+        xT = tx;
+        for (const char *estado : {espera ? "espera voce " : largo ? "rodando " : "",
+                                   espera ? "espera " : ""})
+            if (tx + (int)(strlen(estado) + tempo.size()) * 6 <= xCtx - 4) {
+                tempo = estado + tempo;
+                break;
+            }
+    }
+
+    if (soLuz) {
+        const int x0 = alto ? tx : dir - 30;
+        const int x1 = alto ? std::min(xCtx - 1, tx + 18 * 6) : dir;
+        pintarFundo(g, c, fundo, x0, yT, x1 - x0, 8);
+        if (anda && ehClaude(a)) pintarFundo(g, c, fundo, bx, by, 16 * esc, 10 * esc);
+    } else {
+        pintarFundo(g, c, fundo, 0, 0, c.w, c.h);
+        if (alto) g->setFont(&DejaVuSans7pt7b);
+        printNome(g, c.x + tx, c.y + (alto ? 16 : 4), a,
+                  (alto ? dir : dir - 36) - tx, viva(deFora(a) ? ROXO_PC2 : FG));
+        g->setFont();
+
+        const uint16_t amar = viva(C_YELL);
+        const int      mx   = c.x + tx + (alto && !largo ? 21 : 0);
+        const int      lim  = c.x + dir;
+        if (alto && c.w >= 150) {
+            const int cw = drawChip(g, mx, c.y + 22,
+                                    modeloNoChip(modeloDe(a), (lim - mx - 8) / 6),
+                                    fgColor(), lim);
+            if (!drawChip(g, mx + cw + 4, c.y + 22, a.effort, amar, lim))
+                drawChip(g, mx + cw + 4, c.y + 22, effortCurto(a.effort), amar, lim);
+        } else if (!alto && espera && c.h >= 26) {
+            escrever(g, mx, c.y + 15, "espera voce", viva(ROSADO));
+        } else if (c.h >= 26) {
+            const std::string ef = alto ? effortCurto(a.effort) : a.effort;
+            const int fimM = (alto ? lim : c.x + xCtx - 6) - (int)ef.size() * 6 - 4;
+            const std::string mo = modeloNoChip(modeloDe(a), (fimM - mx) / 6);
+            const int y = c.y + (alto ? 25 : 15);
+            escrever(g, mx, y, mo, alto ? fgColor() : viva(CLARO));
+            escrever(g, mx + (int)mo.size() * 6 + 4, y, ef, amar);
+        }
+        if (c.h >= 26)
+            escrever(g, c.x + xCtx, c.y + (alto ? 39 : 15), ctx,
+                     alto ? viva(CLARO) : colorOf(a.level));
+        if (alto)
+            drawTrilho(g, c.x + tx, c.y + 50, dir - tx, 2, a, TRACK, colorOf(a.level));
+    }
+
+    // Fora do Claude o icone nao anda, e nao precisa ser repintado.
+    if (!soLuz || (anda && ehClaude(a)))
+        drawBicho(g, c.x + bx, c.y + by, esc, a,
+                  anda && millis() / PASSO_MS % 2 ? PASSO : DE_PE,
+                  viva(espera ? C_RED : provedores::corDe(a.agent)),
+                  fundo.em(bx + 8 * esc, by + 5 * esc));
+    escrever(g, c.x + xT, c.y + yT, tempo, viva(espera ? ROSADO : BRASA));
+    if (!soLuz || anda) drawBorda(g, c, fundo, espera ? 100 : 42, anda, vez, soLuz);
+}
+
+// Os cartoes acesos. Devolve onde eles terminam — a direita deitado, o pe em pe —,
+// que e ate onde o quadro de animacao tem de enviar.
+int drawAtivos(Arduino_Canvas *g, const Status &s, bool soLuz) {
+    const bool emPe = display::retrato();
+    const grupos::Palco p = grupos::dividirPalco(s.agents);
+    const PalcoGeo geo = geometriaDoPalco((int)p.ativos.size(),
+                                          (int)p.parados.size(), emPe);
+    const int n    = (int)geo.ativos.size();
+    const int fora = (int)p.ativos.size() - n;
+    int fim = 0;
+    g->setTextSize(1);        // vale para a area toda: o cabecalho deixa outro corpo
+    for (int i = 0; i < n; i++) {
+        const Alvo &c = geo.ativos[i];
+        fim = std::max(fim, emPe ? c.y + c.h : c.x + c.w);
+        if (fora <= 0 || i < n - 1) {
+            drawAceso(g, c, s.agents[p.ativos[i]], i, soLuz);
+        } else if (!soLuz) {
+            // Nao couberam todas: a ultima celula vira a contagem do resto.
+            const Fundo fundo(c, viva(LARANJA));
+            pintarFundo(g, c, fundo, 0, 0, c.w, c.h);
+            drawBorda(g, c, fundo, 42, false, 0, false);
+            escrever(g, c.x + 12, c.y + (c.h - 7) / 2,
+                     "+" + std::to_string(fora + 1) + " rodando", viva(BRASA));
+        }
+    }
+    g_luzMs = millis();
+    return fim;
+}
+
+// Uma sessao parada. Teal e quem acabou agora, laranja quem acabou de chegar; fora
+// disso o nome so tem cor quando e da outra maquina. Em pe sobra largura, e o
+// cartao leva tambem o modelo.
+void drawParado(Arduino_Canvas *g, const Alvo &c, const Agent &a) {
+    const bool     emPe   = c.h >= 24;
+    const bool     acabou = grupos::acabouAgora(a);
+    const uint16_t marca  = viva(provedores::corDe(a.agent));
+    const uint16_t bicho  = (a.novo || acabou) && !g_stale
+                                ? marca : misturar(F_PARADO, marca, APAGA, 100);
+    const uint16_t cNome  = viva(a.novo ? LARANJA : acabou ? FG
+                                 : deFora(a) ? ROXO_PC2 : CLARO);
+    const uint16_t cTempo = viva(a.novo ? LARANJA : acabou ? H_DONE
+                                 : emPe ? CLARO : MUTED);
+    const std::string ha  = a.stateAgeS >= 0 ? formatTurno(a.stateAgeS) : "";
+    const int m   = emPe ? 8 : 4;                       // a margem dos lados
+    const int y   = c.y + (emPe ? 8 : c.h > 14 ? 3 : 2);
+    const int xHa = c.x + c.w - m + 1 - (int)ha.size() * 6;
+
+    g->fillRoundRect(c.x, c.y, c.w, c.h, emPe ? 6 : 5, F_PARADO);
+    drawTrilho(g, c.x + m, c.y + c.h - 3, c.w - 2 * m, 1, a, T_PARADO,
+               misturar(F_PARADO, colorOf(a.level), APAGA, 100));
+    escrever(g, xHa, y, ha, cTempo);
+
+    if (!emPe) {
+        if (ehClaude(a)) drawBits(g, c.x + 4, y + 1, CLAUDE_MINI, 9, 5, 1, bicho);
+        else             g->fillRect(c.x + 6, y + 1, 5, 5, bicho);
+        printNome(g, c.x + 17, y, a, xHa - 4 - (c.x + 17), cNome);
+        return;
+    }
+    drawBicho(g, c.x + m, c.y + 7, 1, a, DE_PE, bicho, F_PARADO);
+    std::string info = modeloNoChip(modeloDe(a), 12);
+    if (!a.effort.empty()) info += " " + a.effort;
+    const int xInfo = c.x + c.w - m - 36 + 1 - (int)info.size() * 6;
+    escrever(g, xInfo, y, info, MUTED);
+    g->setFont(&DejaVuSans7pt7b);
+    printNome(g, c.x + 30, c.y + 16, a, xInfo - 6 - (c.x + 30), cNome);
+    g->setFont();
+}
+
+// Ninguem em cena: o palco apaga no lugar dele e o Claude dorme.
+void drawApagado(Arduino_Canvas *g, const Alvo &c, const Status &s) {
+    g->fillRoundRect(c.x, c.y, c.w, c.h, 8, F_PARADO);
+    g->drawRoundRect(c.x, c.y, c.w, c.h, 8, T_PARADO);
+    drawBits(g, c.x + 11, c.y + 18, CLAUDE_POSE[DORMINDO], 16, 10, 2,
+             misturar(F_PARADO, viva(LARANJA), APAGA, 100));
+    g->setFont(&DejaVuSans7pt7b);
+    escrever(g, c.x + 52, c.y + 26, "Tudo parado", viva(CLARO));
+    g->setFont();
+    int ha = -1;
+    for (const Agent &a : s.agents)
+        if (a.stateAgeS >= 0 && (ha < 0 || a.stateAgeS < ha)) ha = a.stateAgeS;
+    if (ha >= 0)
+        escrever(g, c.x + 52, c.y + 36, "o ultimo ha " + formatTurno(ha), MUTED);
+}
+
+void drawSessoes(Arduino_Canvas *g, const Status &s) {
+    const bool emPe = display::retrato();
+    if (s.agents.empty()) {
+        g->setTextColor(MUTED);
+        g->setTextSize(emPe ? 2 : 1);
+        g->setCursor(emPe ? 26 : 14, emPe ? 240 : 226);
+        g->print(emPe ? "-" : "nenhuma sessao ativa");
+        return;
+    }
+
+    drawAtivos(g, s, false);
+
+    const grupos::Palco p = grupos::dividirPalco(s.agents);
+    const PalcoGeo geo = geometriaDoPalco((int)p.ativos.size(),
+                                          (int)p.parados.size(), emPe);
+    if (p.ativos.empty()) drawApagado(g, geo.apagado, s);
+    for (size_t i = 0; i < geo.parados.size(); i++)
+        drawParado(g, geo.parados[i], s.agents[p.parados[i]]);
+    if (!geo.rotulo.w) return;
+
+    const int fora = (int)(p.parados.size() - geo.parados.size());
+    const int n    = fora ? fora : (int)p.parados.size();
+    escrever(g, geo.rotulo.x + 4, geo.rotulo.y + (geo.rotulo.h - 7) / 2,
+             (fora ? "+" : "") + std::to_string(n) + (n == 1 ? " parado" : " parados"),
+             MUTED);
+}
+
 void drawRetratoNova(Arduino_Canvas *g, const Status &s, int staleSeconds,
                      int opcaoArmada) {
     g->fillScreen(BG);
@@ -3403,8 +3487,7 @@ void drawRetratoNova(Arduino_Canvas *g, const Status &s, int staleSeconds,
         drawAnelLimite(g, R_MARG + R_LIM_W + R_LIM_GAP, R_LIM_W,
                        s.week, JANELA_7D, &s.clock);
         drawFableRetrato(g, s);
-        drawSessoesRetrato(g, R_MARG, R_SES_Y, R_CARD_W,
-                           R_SES_FIM - R_SES_Y, s);
+        drawSessoes(g, s);
     }
 
     drawRodapeRetrato(g, s, 0, staleSeconds);
@@ -3463,8 +3546,7 @@ void drawRetrato(Arduino_Canvas *g, const Status &s, int staleSeconds,
         drawColunaLimite(g, R_MARG + R_LIM_W + R_LIM_GAP, R_LIM_Y,
                          R_LIM_W, R_LIM_H, "SEMANA", s.week, JANELA_7D,
                          &s.clock);
-        drawSessoesRetrato(g, R_MARG, R_SES_Y, R_CARD_W,
-                           R_SES_FIM - R_SES_Y, s);
+        drawSessoes(g, s);
     }
 
     // Pagina 1 agora: a tela nova tomou a bolinha da frente.
@@ -3901,10 +3983,6 @@ void drawPageHoje(Arduino_Canvas *g, const Status &s) {
 // COLUNAS, entao um bicho no meio da tela custaria o quadro inteiro (~64 ms)
 // em vez dos ~9 do prefixo — e o espaco deles vira tamanho de anel, que era o
 // pedido. O que sobra do topo cabe a folhinha, que em pe nao tinha largura.
-//
-// Os cartoes de sessao viram uma FILEIRA de cinco em vez de uma pilha: deitado
-// ha 480 px de largura e 320 de altura, o inverso do retrato, e empilhar
-// deixaria uma coluna estreita com sobra dos dois lados.
 const int L_MARG    = 14;
 const int L_HDR_H   = 42;
 // 70 e o maior raio que cabe, e ele nao serve: cada metade tem 226 px e o
@@ -3920,24 +3998,13 @@ const int L_ANEL_R2 = 52;                  // 16 px de espessura
 //   0..42     cabecalho (nome, folhinha, hora)
 //   50..186   os dois aneis (CY 118, raio 68)
 //   195..203  a linha do Fable
-//   206..262  a fileira de cartoes
+//   206..262  as sessoes (ver geometriaDoPalco)
 //   267..312  a turma, no canto inferior esquerdo
 //
 // A turma pisa em SCREEN_H-8 e mede ~45 px de altura no tema South Park, entao
-// os cartoes tem que terminar antes de 267 — e e por isso que eles perderam
-// altura quando os bichos voltaram para o rodape.
+// as sessoes tem que terminar antes de 267.
 const int L_ANEL_CY = 118;
 const int L_FABLE_Y = 196;
-const int L_CARD_Y  = 206;
-// 56: o cartao tem TRES andares — nome; icone, modelo e esforco; turno e
-// contexto — mais o trilho na base. O andar do modelo custou 14 px, tirados do
-// vao que sobrava ate a turma (a fileira comecava em 210 e acabava em 252);
-// agora ela acaba em 262, cinco px acima dos bichos.
-const int L_CARD_H  = 56;
-// O TETO de cartoes na fileira, e nao a divisao dela: a largura sai da
-// quantidade REAL de sessoes (ver drawDeitadaNova), entao com tres na tela cada
-// uma leva um terco da linha. Este numero so decide onde comeca o "+N".
-const int L_CARD_MAX = 6;
 // A coluna de texto ao lado do anel. 76 px comportam o pior prazo real
 // ("12h05m", 59 px) e o instante em 24h com o dia ("Sab 23h", 58 px); acima
 // disso a cascata do `instanteCurto` corta a hora e sobra o dia.
@@ -4022,103 +4089,6 @@ void drawAnelDeitado(Arduino_Canvas *g, int cx, int txtX, const char *titulo,
         g->print(inst.c_str());
     }
     g->setFont();
-}
-
-// Um cartao de sessao na fileira. Mesma linguagem do cartao da tela em pe —
-// faixa de estado na borda, nome, icone da CLI, chips de modelo e esforco,
-// turno e o contexto como trilho na base — em tres andares, porque deitado a
-// fileira divide 452 px por ate seis sessoes e os chips nao cabem na linha do
-// turno.
-void drawCartaoDeitado(Arduino_Canvas *g, int x, int y, int w, const Agent &a) {
-    g->fillRoundRect(x, y, w, L_CARD_H, 8, SUBCARD);
-    drawNovoLinha(g, a.novo, x, y, w, L_CARD_H, SUBCARD, 8);
-    drawAvisoLinha(g, a.done, x, y, w, L_CARD_H, SUBCARD, 8);
-    drawFaixaEstado(g, x, y, 3, L_CARD_H, 8, corDoEstado(a.state, a.done));
-
-    const int tx  = x + 10;
-    const int dir = x + w - 8;
-
-    // O nome, cortado por medida ate a borda: a DejaVu e proporcional e contar
-    // caractere deixaria uns curtos e outros passando do cartao.
-    //
-    // E ELE QUEM DIZ DE QUAL MAQUINA E O AGENTE, pela cor: verde a de casa,
-    // violeta a de fora — as mesmas duas de `corDaTag`, que as outras telas
-    // gastam num chip. Aqui o chip nao cabe (a fileira aperta cada cartao em
-    // ~86 px com cinco sessoes) e a cor sai de graca, porque o nome ja esta
-    // escrito. Com uma fonte so, `tagDe` devolve vazio e o nome volta ao
-    // branco de sempre: nao ha o que distinguir.
-    g->setFont(&DejaVuSans7pt7b);
-    g->setTextSize(1);
-    g->setTextColor(g_stale || tagDe(a.tag).empty() ? fgColor()
-                                                    : corDaTag(a.origem));
-    std::string nome = a.repo;
-    int16_t x1, y1; uint16_t nw, nh;
-    while (!nome.empty()) {
-        g->getTextBounds(nome.c_str(), 0, 0, &x1, &y1, &nw, &nh);
-        if ((int)nw <= dir - tx) break;
-        nome.pop_back();
-    }
-    g->setCursor(tx, y + 16);
-    g->print(nome.c_str());
-    g->setFont();
-
-    // ANDAR DO MEIO: quem esta rodando — o icone da CLI, o modelo e o esforco,
-    // nos mesmos chips da tela em pe. O modelo passa por `modeloNoChip`, que
-    // tira o "(1M)" e, apertado, corta na palavra; o esforco cai de "XHigh"
-    // para "XH" e depois some, como la.
-    int cx = tx;
-    const provedores::Icone ic = provedores::iconeDe(a.agent);
-    if (ic.w) {
-        drawIconeProvedor(g, cx, y + 22 + (14 - ic.h) / 2, ic,
-                          g_stale ? MUTED : provedores::corDe(a.agent), SUBCARD);
-        cx += ic.w + 5;
-    }
-    const int cw = drawChip(g, cx, y + 22, modeloNoChip(a.model, (dir - cx - 8) / 6),
-                            fgColor(), dir);
-    if (cw) cx += cw + 4;
-    if (!drawChip(g, cx, y + 22, a.effort, C_YELL, dir))
-        drawChip(g, cx, y + 22, effortCurto(a.effort), C_YELL, dir);
-
-    // O contexto EM CIMA DO TRILHO QUE ELE EXPLICA, e nao na linha do nome.
-    //
-    // Ali ele era escrito por cima: o nome e cortado pela largura INTEIRA do
-    // cartao (e tem que ser — e ele o dado da linha), entao um repo comprido
-    // chegava embaixo do numero. Nesta linha o vizinho e o turno, que e curto e
-    // pode ceder, e o numero passa a ficar logo acima da barra que ele mede.
-    char pb[8];
-    if (a.hasContext) snprintf(pb, sizeof(pb), "%d%%", a.contextPct);
-    else              snprintf(pb, sizeof(pb), "-");
-    const int pctX = dir - (int)strlen(pb) * 6;
-    g->setTextColor(a.hasContext ? MUTED : TRACK);
-    g->setTextSize(1);
-    g->setCursor(pctX, y + 40);
-    g->print(pb);
-
-    // O turno na ponta oposta do contexto: ha quanto tempo, que e a outra
-    // leitura desta fileira.
-    if (a.turnoS >= 0) {
-        const std::string t = formatTurno(a.turnoS);
-        const uint16_t cor = a.state == AgentState::Working ? H_WORKING
-                           : a.state == AgentState::Blocked ? H_BLOCKED
-                                                            : MUTED;
-        // O turno CEDE ao contexto quando o cartao aperta: e o dado mais barato
-        // dos dois nesta linha, e sumir e melhor do que escrever por cima — que
-        // e exatamente o defeito que trouxe o numero para ca.
-        if (tx + (int)t.size() * 6 <= pctX - 4) {
-            g->setTextColor(g_stale ? MUTED : cor);
-            g->setTextSize(1);
-            g->setCursor(tx, y + 40);
-            g->print(t.c_str());
-        }
-    }
-
-    const int tw = dir - tx;
-    g->fillRoundRect(tx, y + L_CARD_H - 7, tw, 2, 1, TRACK);
-    if (a.hasContext && a.contextPct > 0) {
-        int fill = tw * a.contextPct / 100;
-        if (fill < 2) fill = 2;
-        g->fillRoundRect(tx, y + L_CARD_H - 7, fill, 2, 1, colorOf(a.level));
-    }
 }
 
 // A FOLHINHA: o dia da semana numa faixa laranja e o dia do mes grande
@@ -4362,48 +4332,11 @@ void drawDeitadaNova(Arduino_Canvas *g, const Status &s, int staleSeconds,
     // ---- A linha do Fable, centrada ----
     drawFableDeitado(g, s, (SCREEN_W - 300) / 2, 300, L_FABLE_Y);
 
-    // ---- A fileira de sessoes ----
-    // Bloqueado primeiro, como na lista em pe: a fileira corta no que cabe, e
-    // se a sessao que sobrasse fosse a bloqueada o painel esconderia a unica
-    // linha que pede acao.
-    // A FILEIRA OCUPA A LINHA INTEIRA, dividida pela quantidade REAL de
-    // sessoes: com tres na tela cada uma leva um terco, e nao um quinto com
-    // dois vaos mortos na direita. O ultimo cartao termina na margem por
-    // construcao — a sobra da divisao inteira vai para ele, em vez de virar um
-    // degrau visivel no fim da linha.
-    const std::vector<int> ordem = grupos::ordemComBloqueadosNoTopo(s.agents);
-    const int n = (int)ordem.size() < L_CARD_MAX ? (int)ordem.size() : L_CARD_MAX;
-    const int faixa = SCREEN_W - L_MARG * 2;
-    const int gap = 6;
-    for (int i = 0; i < n; i++) {
-        const int x0 = L_MARG + faixa * i / n;
-        const int x1 = L_MARG + faixa * (i + 1) / n;
-        drawCartaoDeitado(g, x0, L_CARD_Y, x1 - x0 - (i < n - 1 ? gap : 0),
-                          s.agents[ordem[i]]);
-    }
-
-    if (n == 0) {
-        g->setTextColor(MUTED);
-        g->setTextSize(1);
-        g->setCursor(L_MARG, L_CARD_Y + 20);
-        g->print("nenhuma sessao ativa");
-    }
+    drawSessoes(g, s);
 
     // O rodape e o de toda tela deitada: a turma, as bolinhas e a idade do
     // dado vem dele.
     drawFooter(g, s, 0, staleSeconds);
-
-    // As que nao couberam, na ponta direita do ULTIMO cartao: o rodape voltou a
-    // ser da turma, e escrever ali passaria por cima dos bichos.
-    if ((int)ordem.size() > n) {
-        char buf[12];
-        snprintf(buf, sizeof(buf), "+%d", (int)ordem.size() - n);
-        g->setTextColor(MUTED);
-        g->setTextSize(1);
-        g->setCursor(SCREEN_W - L_MARG - (int)strlen(buf) * 6,
-                     L_CARD_Y + L_CARD_H + 4);
-        g->print(buf);
-    }
 }
 
 // ---- A FILA DE ATENCAO (a primeira tela deitada, arrastada para cima) ----
@@ -4423,7 +4356,7 @@ void drawDeitadaNova(Arduino_Canvas *g, const Status &s, int staleSeconds,
 //   118..262  ate quatro linhas de sessao (34 px, 3 de vao)
 //   267..312  a turma, no canto inferior esquerdo
 //
-// As linhas terminam em 262 pelo mesmo motivo da fileira de cartoes: a turma
+// As linhas terminam em 262 pelo mesmo motivo das sessoes na tela nova: a turma
 // comeca em 267, e `redrawAnimacao` limpa a caixa dela sem olhar o que ha em
 // cima.
 const int FL_LIM_VAO  = 20;
@@ -4501,7 +4434,7 @@ void drawLimiteFila(Arduino_Canvas *g, int x, int xFim, const char *titulo,
     g->setFont();
 }
 
-// Uma linha da fila. A linguagem e a do cartao deitado — fundo SUBCARD com as
+// Uma linha da fila. Um cartao de fundo SUBCARD com as
 // marcas de novo e de turno concluido, faixa de estado na borda, nome, icone da
 // CLI, chips de modelo e esforco, contexto com trilho —, esticada na largura
 // inteira. O que a largura compra: o ESTADO POR EXTENSO na frente, porque aqui
@@ -4554,7 +4487,7 @@ void drawLinhaFila(Arduino_Canvas *g, int y, const Agent &a) {
     const int nx  = x + FL_NOME_DX;
     const int lim = ctxX - 8;
 
-    // O nome, cortado por medida, na cor da maquina como no cartao deitado.
+    // O nome, cortado por medida, na cor da maquina: verde a de casa, violeta a de fora.
     g->setFont(&DejaVuSans7pt7b);
     g->setTextSize(1);
     g->setTextColor(g_stale || tagDe(a.tag).empty() ? fgColor()
@@ -4824,6 +4757,8 @@ void redrawAnimacao(const Status &s, int staleSeconds,
                     const QuadroAnimacao &q) {
     g_stale = staleSeconds > 0;
     Arduino_Canvas *g = display::canvas();
+    // Com o dado velho a luz nao anda: nao se sabe se a sessao ainda roda.
+    const int palcoFim = q.palco && !g_stale ? drawAtivos(g, s, true) : 0;
 
     // DEITADO o nome mora no cabecalho e a turma no rodape de toda tela, e sao
     // os mesmos moldes do desenho completo (drawHeaderDeitado, drawFooter). O
@@ -4835,7 +4770,7 @@ void redrawAnimacao(const Status &s, int staleSeconds,
         const int turmaFim = q.turma ? drawTurmaDeitada(g)     : 0;
         const int cNome    = prefixColumns(0, nomeFim, 4, SCREEN_W);
         const int cTurma   = prefixColumns(0, turmaFim, 6, SCREEN_W);
-        display::flushPrefix(cTurma > cNome ? cTurma : cNome);
+        display::flushPrefix(std::max({cNome, cTurma, palcoFim}));
         return;
     }
 
@@ -4846,7 +4781,8 @@ void redrawAnimacao(const Status &s, int staleSeconds,
     // cabeca do bicho), so o canto anima e o envio para na divisoria.
     drawCantoRetrato(g, s, q.nome ? Canto::Nome : Canto::Bicho);
     if (q.turma) drawTurmaRetrato(g, q.nome);
-    display::flushPrefix(q.turma ? R_TOPO_FIM : R_HDR_LINHA + 2);
+    display::flushPrefix(std::max(q.turma ? R_TOPO_FIM : R_HDR_LINHA + 2,
+                                  palcoFim));
 }
 
 // Um quadro da danca do bicho da vez, e nada mais.
@@ -4897,21 +4833,25 @@ int agentIndexAt(const Status &s, int x, int y) {
 }
 
 int cartaoSessaoRetratoAt(const Status &s, int x, int y) {
-    if (!display::retrato() || s.bloqueio.known || s.agents.empty()) return -1;
-    // Fora das margens do card nao ha cartao — o desenho vai de R_MARG a
-    // R_MARG + R_CARD_W, e o alvo acompanha o desenho.
-    if (x < R_MARG || x >= R_MARG + R_CARD_W) return -1;
-
-    // Quantos couberam de fato: o que virou "+N" nao esta na tela e nao pode
-    // responder ao dedo. A conta e a mesma de drawSessoesRetrato.
-    const int cabem = (R_SES_FIM - R_SES_Y - 8) / R_SES_PASSO;
-    const int n = (int)s.agents.size() < cabem ? (int)s.agents.size() : cabem;
-    return cartaoSessaoAt(y, n);
+    if (!display::retrato() || s.bloqueio.known) return -1;
+    const grupos::Palco p = grupos::dividirPalco(s.agents);
+    const PalcoGeo geo = geometriaDoPalco((int)p.ativos.size(),
+                                          (int)p.parados.size(), true);
+    for (size_t i = 0; i < geo.ativos.size(); i++)
+        if (dentro(geo.ativos[i], x, y)) {
+            // A ultima celula pode ser a contagem do resto, que nao abre nada.
+            const bool resto = i + 1 == geo.ativos.size() &&
+                               p.ativos.size() > geo.ativos.size();
+            return resto ? -1 : p.ativos[i];
+        }
+    for (size_t i = 0; i < geo.parados.size(); i++)
+        if (dentro(geo.parados[i], x, y)) return p.parados[i];
+    return -1;
 }
 
 // A linha da fila sob o dedo: a mesma geometria (FL_*) e a mesma ordem de
 // drawFilaDeitada, e o indice devolvido e o de `s.agents`, e nao o da tela. O
-// vao entre duas linhas nao pertence a nenhuma, como na lista em pe.
+// vao entre duas linhas nao pertence a nenhuma.
 int linhaFilaAt(const Status &s, int x, int y) {
     if (display::retrato() || s.bloqueio.known) return -1;
     if (x < L_MARG || x >= SCREEN_W - L_MARG) return -1;

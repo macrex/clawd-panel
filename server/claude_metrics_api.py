@@ -272,7 +272,7 @@ LIMPEZA_MAX_S = 240
 FECHAMENTO_MAX_S = 30
 
 # Estados que ESTA API deduziu, e que por isso ela tem o direito de desfazer.
-# Um `idle` vindo do hook `Stop` é fato e não se mexe.
+# Um `idle` vindo do hook `Stop` é fato: só uma resposta posterior o desfaz.
 DEDUZIDOS = ("interrompido", "parado")
 
 # Estados possíveis, do mais urgente para o menos.
@@ -1473,6 +1473,9 @@ def corrigir_estado(rec, now):
       deduzido -> working   TODA dedução desta função é reversível pela mesma
                             prova. Sem isto, um engano nosso duraria o turno
                             inteiro, porque nada mais mexe num `idle`.
+      idle     -> working   há resposta no transcript escrita DEPOIS do `Stop`:
+                            a mensagem de outro agente acorda a sessão sem
+                            disparar `UserPromptSubmit`.
     """
     estado = rec.get("state")
     quem = rec.get("event")
@@ -1494,6 +1497,11 @@ def corrigir_estado(rec, now):
             return "api-ativa"
         return None
 
+    caminho = (rec.get("data") or {}).get("transcript_path") \
+        or rec.get("transcript_path")
+    if estado == IDLE and transcript.respondeu_depois(caminho, desde):
+        return "api-ativa"
+
     if estado != WORKING:
         return None
 
@@ -1512,8 +1520,6 @@ def corrigir_estado(rec, now):
     if parado < GRACE_SECONDS:
         return None
 
-    caminho = (rec.get("data") or {}).get("transcript_path") \
-        or rec.get("transcript_path")
     if transcript.interrompido(caminho):
         return "interrompido"
 
@@ -2774,6 +2780,11 @@ class Handler(BaseHTTPRequestHandler):
                     rec["pid"] = data["pid"]
                 if data.get("transcript_path"):
                     rec["transcript_path"] = data["transcript_path"]
+                if data.get("cwd"):
+                    # O app desktop do Claude não roda a statusline: sem a pasta
+                    # do hook, a sessão dele fica no painel sem nome.
+                    rec["data"].setdefault(
+                        "repo", os.path.basename(data["cwd"].rstrip("/\\")))
                 if data.get("herdr_pane_id"):
                     rec["herdr_pane_id"] = data["herdr_pane_id"]
                 # Marca o `api_ms` do instante em que travou. Se ele passar disso

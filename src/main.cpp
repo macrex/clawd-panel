@@ -1567,6 +1567,8 @@ void animarClawd(uint32_t now, bool dedoNaTela, bool &redraw) {
             cena.reset        = telaResetAtiva(now);
             cena.avancouFaixa = avancouFaixa;
             cena.avancouNome  = avancouNome;
+            // A luz do palco estica o envio: com o dedo na tela ela espera.
+            cena.palcoNaTela  = !modoFila && !last.bloqueio.known && !mexendo;
             const QuadroAnimacao q = quadroDeAnimacao(cena);
             if (q.inteiro)      redraw = true;
             else if (q.parcial) ui::redrawAnimacao(last, staleSec, q);

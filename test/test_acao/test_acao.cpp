@@ -596,6 +596,24 @@ void test_o_reset_tem_caminho_proprio(void) {
     }
 }
 
+// A luz do palco anda de carona no quadro da turma, onde ha palco: a primeira
+// tela deitada e as duas primeiras em pe, sem a fila nem a pergunta no lugar.
+void test_a_luz_anda_onde_ha_palco(void) {
+    for (bool emPe : {true, false})
+        for (int p : {0, 1, 2, 5}) {
+            CenaAnimacao c = cena(emPe, p);
+            c.avancouFaixa = true;
+            TEST_ASSERT_FALSE(quadroDeAnimacao(c).palco);  // a fila ou a pergunta
+            c.palcoNaTela = true;
+            TEST_ASSERT_EQUAL(p == 0 || (emPe && p == 1), quadroDeAnimacao(c).palco);
+            c.telaBicho = true;
+            TEST_ASSERT_FALSE(quadroDeAnimacao(c).palco);
+            c.telaBicho    = false;
+            c.avancouFaixa = false;
+            TEST_ASSERT_FALSE(quadroDeAnimacao(c).palco);  // sem passo nao ha quadro
+        }
+}
+
 void test_sem_passo_nao_ha_quadro(void) {
     for (bool emPe : {true, false})
         for (int p = 0; p < 7; p++)
@@ -610,6 +628,7 @@ int main(int, char **) {
     RUN_TEST(test_o_nivel_so_anima_o_nome_deitado);
     RUN_TEST(test_a_tela_de_bicho_nao_tem_turma);
     RUN_TEST(test_o_reset_tem_caminho_proprio);
+    RUN_TEST(test_a_luz_anda_onde_ha_palco);
     RUN_TEST(test_sem_passo_nao_ha_quadro);
     RUN_TEST(test_swipe_anda_entre_as_paginas);
     RUN_TEST(test_swipe_vale_em_pe_tambem);

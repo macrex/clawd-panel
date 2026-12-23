@@ -1,4 +1,5 @@
 #pragma once
+#include <vector>
 
 // Geometria do FLUSH DE PREFIXO.
 //
@@ -79,20 +80,6 @@ int centerIn(int slotX, int slotW, int w);
 // largura para os minimos, todas saem 0.
 void fatiasDaBarra(const float *custos, int n, int largura, int minW, int *out);
 
-// ---- Os cartoes da lista de sessoes, em pe ----
-// Qual cartao esta em `y`, ou -1 quando o dedo caiu fora da lista.
-//
-// POR QUE ELE EXISTE
-// O hit-test que ja havia (`ui::agentIndexAt`) mira a lista da PAGINA 1 em pe —
-// o menu de agentes da tela de contexto, com passo 26 a partir de outro topo. A
-// lista da primeira tela nunca teve alvo: tocar num cartao dela nao fazia nada,
-// e ele e o maior retangulo livre da tela (292x40, cinco deles).
-//
-// So o `y` importa: o cartao ocupa a largura util inteira, entao qualquer x
-// dentro das margens cai nele. O vao de 4 px entre cartoes NAO pertence a
-// ninguem — um dedo ali nao pode abrir a sessao de baixo por meio pixel.
-int cartaoSessaoAt(int y, int quantos);
-
 // ---- As linhas da FILA, na primeira tela deitada ----
 // A geometria mora AQUI, e a UI desenha com ela: quem desenha e quem responde
 // ao dedo leem os mesmos numeros, e a conta do dedo tem teste.
@@ -102,7 +89,7 @@ const int FILA_PASSO = FILA_ALT + 3;
 const int FILA_MAX   = 4;     // linhas visiveis; as outras viram "+N"
 
 // Qual linha VISUAL esta em `y`, ou -1. O vao de 3 px entre linhas nao e de
-// ninguem, como na lista em pe.
+// ninguem.
 int linhaFilaAt(int y, int quantos);
 
 // ---- Quebra de linha ----
@@ -229,3 +216,37 @@ struct Grade {
 // metade da tela vazia ao lado, e o rotulo dela pagaria por um espaco que
 // ninguem esta usando.
 bool gradeCelula(const Grade &g, int i, int total, Alvo &out);
+
+// ---- O palco e a lista de parados ----
+// A area das sessoes nas duas orientacoes: um cartao aceso por sessao em cena, a
+// esquerda (deitado) ou em cima (em pe), e um cartao pequeno por sessao parada no
+// resto. Quem desenha e quem responde ao dedo leem esta mesma conta.
+//
+// O palco fica a ESQUERDA deitado de proposito: e a faixa que o envio de prefixo
+// da turma ja leva, e e ela que deixa a luz andar quase sem custo de envio.
+const int PALCO_ALT = 56;     // o cartao alto, com modelo e contexto
+const int PALCO_MAX = 6;      // cartoes acesos; passou disso, o ultimo diz "+N"
+
+struct PalcoGeo {
+    std::vector<Alvo> ativos;
+    Alvo apagado;             // no lugar de `ativos` quando ninguem esta em cena
+    std::vector<Alvo> parados;   // so os que cabem
+    Alvo rotulo;              // a vaga da lista que leva a contagem ("5 parados",
+                              // ou "+3 parados" quando sobrou gente); w = 0 sem ela
+};
+
+PalcoGeo geometriaDoPalco(int ativos, int parados, bool emPe);
+
+// ---- A borda dos cartoes acesos ----
+// O contorno de um retangulo de canto redondo (raio 8), pixel a pixel: e o
+// caminho da luz de quem esta rodando. O canto e uma tabela, e nao o
+// `fillRoundRect` da biblioteca, porque o fundo do cartao e pintado linha a linha
+// e os dois tem que concordar no pixel.
+
+// Quantos pixels o canto come na linha `i` de um lado de `n` (>= 10) pixels.
+int recuoDaBorda(int i, int n);
+
+// O tamanho do contorno e o `k`-esimo ponto dele (0 <= k < perimetro), no sentido
+// do relogio a partir do canto de cima a esquerda.
+int  perimetro(int w, int h);
+void pontoDaBorda(int k, int w, int h, int &i, int &j);

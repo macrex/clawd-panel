@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Uma pergunta só sobre o transcript do Claude Code: este turno foi
-interrompido e nunca retomado?
+"""O que o transcript do Claude Code prova sobre um turno: que ele foi
+interrompido e nunca retomado, ou que começou sem hook nenhum avisar.
 
 POR QUE ISTO EXISTE
 Quando você aperta Esc, o Claude Code **não dispara o hook `Stop`** — o turno não
@@ -55,6 +55,29 @@ RESPOSTA = '"type":"assistant"'
 CAUDA = 64 * 1024
 
 
+def _ler_cauda(caminho, cauda):
+    """As linhas inteiras do fim do arquivo. Vazio quando não dá para ler."""
+    if not caminho:
+        return ""
+    try:
+        with open(caminho, "rb") as fh:
+            fh.seek(0, os.SEEK_END)
+            tamanho = fh.tell()
+            fh.seek(max(0, tamanho - cauda))
+            bloco = fh.read()
+    except (OSError, ValueError):
+        return ""
+
+    # A cauda quase sempre começa no meio de uma linha. Descartá-la evita julgar
+    # por um fragmento; quando o arquivo inteiro coube, não há o que descartar.
+    if tamanho > cauda:
+        quebra = bloco.find(b"\n")
+        if quebra < 0:
+            return ""           # uma linha só, e cortada: nada confiável aqui
+        bloco = bloco[quebra + 1:]
+    return bloco.decode("utf-8", "replace")
+
+
 def interrompido(caminho, cauda=CAUDA):
     """O último turno foi interrompido e nunca retomado?
 
@@ -63,26 +86,7 @@ def interrompido(caminho, cauda=CAUDA):
     prova, e um falso "interrompido" apagaria da tela uma sessão que está de fato
     trabalhando — o erro caro.
     """
-    if not caminho:
-        return False
-    try:
-        with open(caminho, "rb") as fh:
-            fh.seek(0, os.SEEK_END)
-            tamanho = fh.tell()
-            fh.seek(max(0, tamanho - cauda))
-            bloco = fh.read()
-    except (OSError, ValueError):
-        return False
-
-    # A cauda quase sempre começa no meio de uma linha. Descartá-la evita julgar
-    # por um fragmento; quando o arquivo inteiro coube, não há o que descartar.
-    if tamanho > cauda:
-        quebra = bloco.find(b"\n")
-        if quebra < 0:
-            return False        # uma linha só, e cortada: nada confiável aqui
-        bloco = bloco[quebra + 1:]
-
-    texto = bloco.decode("utf-8", "replace")
+    texto = _ler_cauda(caminho, cauda)
 
     ultima = texto.rfind(MARCA)
     if ultima < 0:
@@ -92,6 +96,32 @@ def interrompido(caminho, cauda=CAUDA):
         return False
 
     return texto.find(RESPOSTA, ultima) < 0
+
+
+def respondeu_depois(caminho, desde, cauda=CAUDA):
+    """O Claude escreveu alguma resposta depois de `desde` (epoch)?
+
+    É a prova de um turno que começou sem hook: a mensagem de outro agente acorda
+    a sessão sem disparar `UserPromptSubmit`. `api_ms` não serve de prova, porque
+    o resumo de ausência também chama a API, com a sessão parada.
+    """
+    try:
+        if os.path.getmtime(caminho) <= desde:
+            return False        # o caso comum: sessão parada, nada a ler
+    except (OSError, TypeError, ValueError):
+        return False
+    for linha in reversed(_ler_cauda(caminho, cauda).splitlines()):
+        if RESPOSTA not in linha:
+            continue
+        try:
+            d = json.loads(linha)
+        except ValueError:
+            continue
+        if (d.get("message") or {}).get("model") == SINTETICO:
+            continue            # aviso do próprio Claude Code, e não resposta
+        quando = _epoch(d.get("timestamp"))
+        return quando is not None and quando > desde
+    return False
 
 
 # ---- Tokens por modelo ----

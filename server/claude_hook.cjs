@@ -29,11 +29,17 @@ let data = {};
 try { data = JSON.parse(raw); } catch (e) { data = {}; }
 
 const event = data.hook_event_name || '';
-const state = EVENT_STATE[event];
+// Turno encerrado com comando ou subagente ainda correndo não é sessão parada:
+// ela volta sozinha quando ele termina. O evento segue `Stop`, que fecha o custo.
+const esperando = event === 'Stop' && (data.background_tasks || []).length > 0;
+const state = esperando ? 'working' : EVENT_STATE[event];
 
 // Evento que não muda estado (PreToolUse e afins, caso alguém registre depois):
 // sai sem falar com a API. Barato e silencioso.
-if (!state) process.exit(0);
+//
+// A compactação do contexto também dispara `SessionStart`, com o turno correndo:
+// não é sessão nova, e marcá-la ociosa apagava do painel quem estava rodando.
+if (!state || data.source === 'compact') process.exit(0);
 
 const body = JSON.stringify({
   session_id: data.session_id || process.env.CLAUDE_CODE_SESSION_ID || 'unknown',

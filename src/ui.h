@@ -113,16 +113,18 @@ bool limiteEstourado(const Status &s);
 bool tickNome(uint32_t nowMs);
 
 // O QUADRO DE ANIMACAO: repinta so o que anima — o canto do cabecalho (o nome
-// digitando ou o bicho) e a turma — pelos MESMOS moldes do desenho completo, e
-// envia so a faixa que os contem (ver display::flushPrefix). O que entra no
-// quadro vem de `quadroDeAnimacao` (lib/gesture/acao.h).
+// digitando ou o bicho), a turma e, onde ha a lista de sessoes, a luz dos cartoes
+// acesos — pelos MESMOS moldes do desenho completo, e envia so a faixa que os
+// contem (ver display::flushPrefix). O que entra no quadro vem de
+// `quadroDeAnimacao` (lib/gesture/acao.h).
 //
 // EM PE a faixa e o topo: 106 linhas com a turma, ~11 ms; sem ela (a tela do
 // Token ou do servidor fora), so ate a divisoria do cabecalho. Com `q.nome` o
 // canto e o nome e a turma tem o bicho no centro (a tela nova).
 // DEITADO o nome mora no cabecalho e a turma no rodape, e o envio e de colunas
 // ate o que acabar mais a direita: ~194 so com o nome, ~290 com a turma, contra
-// as 480 (~48 ms) de um redesenho completo.
+// as 480 (~48 ms) de um redesenho completo. A luz estica o envio ate o fim dos
+// cartoes acesos: com um rodando, nada deitado e 284 linhas em pe.
 void redrawAnimacao(const Status &s, int staleSeconds, const QuadroAnimacao &q);
 
 // Um quadro do bicho da tela de RESET, sem repintar o resto dela.
@@ -147,10 +149,8 @@ int agentIndexAt(const Status &s, int x, int y);
 
 // Qual cartao da lista da PRIMEIRA tela em pe esta em (x,y). -1 fora dela.
 //
-// A geometria mora em lib/layout (`cartaoSessaoAt`, com teste nativo); aqui
-// entram as duas coisas que so a `ui` sabe: se a tela esta em pe sem pergunta
-// tomando o painel, e QUANTOS cartoes de fato couberam — o resto virou "+N" e
-// nao tem alvo.
+// A geometria mora em lib/layout (`geometriaDoPalco`, com teste nativo); o indice
+// devolvido e o de `s.agents`, e o que virou "+N" nao tem alvo.
 int cartaoSessaoRetratoAt(const Status &s, int x, int y);
 
 // O toque caiu no botao de limpeza de contexto? So existe na pagina 1, e quem

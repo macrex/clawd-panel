@@ -169,6 +169,30 @@ class TesteIntegracaoStatus(unittest.TestCase):
             handler._handle_event({"session_id": "s1", "state": "closed"})
         self.assertNotIn("s1", api._divergencias)
 
+    def _evento(self, **campos):
+        handler = api.Handler.__new__(api.Handler)   # sem __init__: sem socket
+        handler._send = lambda code, payload: None
+        with mock.patch.object(api, "save_state"):
+            handler._handle_event(campos)
+
+    def test_sessao_sem_statusline_ganha_o_nome_da_pasta_do_hook(self):
+        # O app desktop do Claude nao roda a statusline: dele so chegam os hooks,
+        # e a sessao ficava no painel sem nome (visto em 23/12/2026).
+        pasta = "/Users/x/workspace/skills-publico"
+        self._evento(session_id="app", event="SessionStart", state=api.IDLE, cwd=pasta)
+        self.assertEqual(api.build_status()["labels"][0]["repo"], "skills-publico")
+        # Um `cd` no meio do turno nao troca o nome da sessao.
+        self._evento(session_id="app", event="UserPromptSubmit", state=api.WORKING,
+                     cwd=pasta + "/skills/faz")
+        self.assertEqual(api.build_status()["labels"][0]["repo"], "skills-publico")
+
+    def test_o_nome_da_statusline_vence_a_pasta_do_hook(self):
+        # Ela pergunta ao git; a pasta do hook pode ser uma subpasta do repo.
+        self.povoar(sessao("s1", repo="repo-do-git"))
+        self._evento(session_id="s1", event="Stop", state=api.IDLE,
+                     cwd="/x/repo-do-git/server")
+        self.assertEqual(api.build_status()["labels"][0]["repo"], "repo-do-git")
+
     def test_sem_sessoes_nossas_o_herdr_ainda_aparece_no_labels(self):
         # O bug central do item 1: zero sessoes do Claude Code, um agente do
         # herdr trabalhando. Antes da correcao, `build_status()` saia cedo
