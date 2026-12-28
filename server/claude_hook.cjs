@@ -31,7 +31,10 @@ try { data = JSON.parse(raw); } catch (e) { data = {}; }
 const event = data.hook_event_name || '';
 // Turno encerrado com comando ou subagente ainda correndo não é sessão parada:
 // ela volta sozinha quando ele termina. O evento segue `Stop`, que fecha o custo.
-const esperando = event === 'Stop' && (data.background_tasks || []).length > 0;
+// A vigia que o Claude Code abre ao publicar um artifact não conta: fica horas
+// `running` à espera de comentário, e só o começo da descrição a identifica.
+const esperando = event === 'Stop' && (data.background_tasks || []).some(
+  (t) => !(t.type === 'monitor' && /^live updates for artifact /.test(t.description)));
 const state = esperando ? 'working' : EVENT_STATE[event];
 
 // Evento que não muda estado (PreToolUse e afins, caso alguém registre depois):

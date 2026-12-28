@@ -45,6 +45,19 @@ class TesteHook(unittest.TestCase):
             corpo = self.enviado(hook_event_name="Stop", **sem)
             self.assertEqual(corpo["state"], "idle")
 
+    def test_vigia_de_artifact_nao_e_trabalho_em_andamento(self):
+        # 28/12/2026: publicar um artifact deixa um `monitor` aberto por horas, à
+        # espera de comentário, e a sessão parada ficava rodando no painel.
+        vigia = {"id": "s1", "type": "monitor", "status": "running",
+                 "description": "live updates for artifact "
+                                "https://claude.ai/artifact/x (watch requested)"}
+        comando = {"id": "b1", "type": "monitor", "status": "running",
+                   "description": "espera o fim", "command": "sleep 20"}
+        for tarefas, esperado in (([vigia], "idle"), ([comando], "working"),
+                                  ([vigia, comando], "working")):
+            corpo = self.enviado(hook_event_name="Stop", background_tasks=tarefas)
+            self.assertEqual(corpo["state"], esperado, tarefas)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
