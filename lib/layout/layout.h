@@ -217,36 +217,16 @@ struct Grade {
 // ninguem esta usando.
 bool gradeCelula(const Grade &g, int i, int total, Alvo &out);
 
-// ---- O palco e a lista de parados ----
-// A area das sessoes nas duas orientacoes: um cartao aceso por sessao em cena, a
-// esquerda (deitado) ou em cima (em pe), e um cartao pequeno por sessao parada no
-// resto. Quem desenha e quem responde ao dedo leem esta mesma conta.
-//
-// O palco fica a ESQUERDA deitado de proposito: e a faixa que o envio de prefixo
-// da turma ja leva, e e ela que deixa a luz andar quase sem custo de envio.
-const int PALCO_ALT = 56;     // o cartao alto, com modelo e contexto
-const int PALCO_MAX = 6;      // cartoes acesos; passou disso, o ultimo diz "+N"
+// ---- As ruas dos agentes ----
+// A area das sessoes nas duas orientacoes: ruas a noite, com um lote por agente, e
+// todos os lotes do mesmo tamanho. Deitado e uma rua so. Em pe sao ate duas ruas de
+// dois lotes, com o bicho em dobro; de cinco agentes para cima, tres ruas mais
+// baixas. Quem desenha e quem responde ao dedo leem esta mesma conta.
+const int LOTES_MAX = 12;    // passou disso, o ultimo lote diz "+N"
+const int RUA_PE    = 28;    // abaixo do chao: a placa do nome e as etiquetas
 
-struct PalcoGeo {
-    std::vector<Alvo> ativos;
-    Alvo apagado;             // no lugar de `ativos` quando ninguem esta em cena
-    std::vector<Alvo> parados;   // so os que cabem
-    Alvo rotulo;              // a vaga da lista que leva a contagem ("5 parados",
-                              // ou "+3 parados" quando sobrou gente); w = 0 sem ela
+struct RuasGeo {
+    std::vector<Alvo> ruas, lotes;
+    int esc = 1;             // o tamanho do bicho
 };
-
-PalcoGeo geometriaDoPalco(int ativos, int parados, bool emPe);
-
-// ---- A borda dos cartoes acesos ----
-// O contorno de um retangulo de canto redondo (raio 8), pixel a pixel: e o
-// caminho da luz de quem esta rodando. O canto e uma tabela, e nao o
-// `fillRoundRect` da biblioteca, porque o fundo do cartao e pintado linha a linha
-// e os dois tem que concordar no pixel.
-
-// Quantos pixels o canto come na linha `i` de um lado de `n` (>= 10) pixels.
-int recuoDaBorda(int i, int n);
-
-// O tamanho do contorno e o `k`-esimo ponto dele (0 <= k < perimetro), no sentido
-// do relogio a partir do canto de cima a esquerda.
-int  perimetro(int w, int h);
-void pontoDaBorda(int k, int w, int h, int &i, int &j);
+RuasGeo ruasDosAgentes(int n, bool emPe);

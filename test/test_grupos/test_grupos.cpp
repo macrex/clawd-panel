@@ -264,11 +264,18 @@ void test_fila_vazia_devolve_vazia(void) {
     TEST_ASSERT_EQUAL_INT(0, (int)grupos::ordemDaFila(as).size());
 }
 
-// ---- O palco e a lista de parados ----
+// ---- Os agentes em cena ----
 
 static Agent agParado(const char *repo, int ha) {
     Agent a = agEstado(repo, AgentState::Idle);
     a.stateAgeS = ha;
+    return a;
+}
+
+static Agent agId(const char *id, AgentState st, int origem = 0) {
+    Agent a = agEstado(id, st);
+    a.id     = id;
+    a.origem = origem;
     return a;
 }
 
@@ -279,38 +286,33 @@ static void confereIndices(const std::vector<int> &esperado,
         TEST_ASSERT_EQUAL_INT(esperado[i], veio[i]);
 }
 
-// Em cena so quem roda ou espera voce, e quem espera vem antes: o palco corta no
-// que cabe, e a sessao que sobrasse nao pode ser a que pede acao.
-void test_palco_tem_quem_espera_e_depois_quem_roda(void) {
-    std::vector<Agent> as = {agEstado("roda", AgentState::Working),
-                             agParado("parou", 10),
-                             agEstado("espera", AgentState::Blocked),
-                             agEstado("nao sei", AgentState::Unknown)};
-    const auto p = grupos::dividirPalco(as);
-    confereIndices({2, 0}, p.ativos);
-    confereIndices({1, 3}, p.parados);
+// A API reordena a lista a cada mudanca de estado. Na tela, ninguem anda: so o
+// bicho muda. Os agentes da outra maquina vem depois dos desta.
+void test_em_cena_ninguem_troca_de_lugar(void) {
+    std::vector<Agent> antes = {agId("b", AgentState::Working),
+                                agId("c", AgentState::Idle),
+                                agId("0", AgentState::Idle, 1),
+                                agId("a", AgentState::Idle)};
+    confereIndices({3, 0, 1, 2}, grupos::agentesEmCena(antes, 8));
+    std::vector<Agent> depois = {agId("c", AgentState::Blocked),
+                                 agId("a", AgentState::Working),
+                                 agId("b", AgentState::Idle),
+                                 agId("0", AgentState::Idle, 1)};
+    confereIndices({1, 2, 0, 3}, grupos::agentesEmCena(depois, 8));
 }
 
-// De quem parou agora para quem parou ha mais tempo. Sem idade, no fim; idade
-// igual fica na ordem da API, para ninguem trocar de linha entre dois polls.
-void test_parados_do_mais_recente_ao_mais_antigo(void) {
-    std::vector<Agent> as = {agParado("a", 49226), agParado("b", -1),
-                             agParado("c", 47), agParado("d", 5281),
-                             agParado("e", 47)};
-    confereIndices({2, 4, 3, 0, 1}, grupos::dividirPalco(as).parados);
+// Nao coube: sobra lugar para a contagem, e quem sobra e quem esta parado.
+void test_em_cena_corta_em_quem_esta_parado(void) {
+    std::vector<Agent> as = {agId("a", AgentState::Idle),
+                             agId("b", AgentState::Idle),
+                             agId("c", AgentState::Working),
+                             agId("d", AgentState::Blocked)};
+    confereIndices({0, 1, 2, 3}, grupos::agentesEmCena(as, 4));
+    confereIndices({2, 3}, grupos::agentesEmCena(as, 3));
 }
 
-// O turno concluido que ninguem viu vem antes, por mais velho que seja.
-void test_concluido_sem_ver_abre_a_lista(void) {
-    std::vector<Agent> as = {agParado("visto", 5), agPronto("pronto")};
-    as[1].stateAgeS = 9000;
-    confereIndices({1, 0}, grupos::dividirPalco(as).parados);
-}
-
-void test_palco_sem_sessao_fica_vazio(void) {
-    const auto p = grupos::dividirPalco({});
-    TEST_ASSERT_TRUE(p.ativos.empty());
-    TEST_ASSERT_TRUE(p.parados.empty());
+void test_em_cena_sem_sessao_fica_vazio(void) {
+    TEST_ASSERT_TRUE(grupos::agentesEmCena({}, 8).empty());
 }
 
 void test_acabou_agora(void) {
@@ -347,10 +349,9 @@ int main(int, char **) {
     RUN_TEST(test_cabecalho_orfao_nao_e_desenhado);
     RUN_TEST(test_card_deitado_cabe_quatro_e_a_quinta_vira_mais_um);
     RUN_TEST(test_altura_zero_nao_cabe_nada);
-    RUN_TEST(test_palco_tem_quem_espera_e_depois_quem_roda);
-    RUN_TEST(test_parados_do_mais_recente_ao_mais_antigo);
-    RUN_TEST(test_concluido_sem_ver_abre_a_lista);
-    RUN_TEST(test_palco_sem_sessao_fica_vazio);
+    RUN_TEST(test_em_cena_ninguem_troca_de_lugar);
+    RUN_TEST(test_em_cena_corta_em_quem_esta_parado);
+    RUN_TEST(test_em_cena_sem_sessao_fica_vazio);
     RUN_TEST(test_acabou_agora);
     RUN_TEST(test_fila_ordena_por_quem_precisa_de_voce);
     RUN_TEST(test_fila_e_estavel_dentro_do_degrau);

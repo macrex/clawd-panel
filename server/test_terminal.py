@@ -131,8 +131,8 @@ class TesteLer(unittest.TestCase):
         # `formato` entrou quando a tela de terminal passou a pedir cor: a
         # leitura vai com "ansi" e o `sgr.py` cuida dos escapes. O default
         # "text" e o do formulario, que casa regex e nao pode ver SGR.
-        def f(pane_id, linhas=50, source="recent", formato="text"):
-            self.lidos.append((pane_id, linhas, source, formato))
+        def f(pane_id, linhas=50):
+            self.lidos.append((pane_id, linhas))
             return saida
         return f
 
@@ -149,7 +149,7 @@ class TesteLer(unittest.TestCase):
         # exatamente o que a trava existe para evitar.
         r = self.chamar("w0:p1", 78, 34)
         self.assertEqual(self.travas, [("w0:p1", 78, 34)])
-        self.assertEqual(self.lidos, [("w0:p1", 34, "visible", "ansi")])
+        self.assertEqual(self.lidos, [("w0:p1", 34)])
         self.assertTrue(r["travado"])
 
     def test_espera_a_tui_reflowar_na_primeira_leitura(self):

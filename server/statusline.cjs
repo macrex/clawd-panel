@@ -114,7 +114,7 @@ process.stdout.write(out);
       // roda dentro do pane igual ao hook. Mandar por aqui tambem, e nao so
       // no ciclo de vida, faz uma sessao parada parear bem mais cedo — a
       // statusline publica a cada 10s contra so um evento de hook.
-      herdr_pane_id: process.env.HERDR_PANE_ID || null,
+      herdr_pane_id: process.env.HC_TERMINAL_ID || null,
       api_ms: (cost && cost.total_api_duration_ms) || null,
       cost_usd: (cost && cost.total_cost_usd) || null,
       lines_added: (cost && cost.total_lines_added) || null,

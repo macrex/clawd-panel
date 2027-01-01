@@ -1,27 +1,26 @@
 #!/usr/bin/env python3
-"""Le o estado dos agentes do herdr, o multiplexador de terminal.
+"""Le o estado dos agentes do herdr-core, o multiplexador de terminal.
 
 POR QUE ISTO EXISTE
 O painel so enxergava o que o Claude Code publica, e o estado dependia de um
-hook disparar. O herdr le a TELA RENDERIZADA e reconhece 19 agentes diferentes,
-entao ele resolve os dois limites de uma vez: ve codex, gemini e cursor, e nao
-tem furo quando um hook nao dispara.
+hook disparar. O herdr-core (`hc`) recebe o estado de cada agente pelo proprio
+terminal dele, entao resolve os dois limites de uma vez: ve o Pi e as outras
+CLIs, e nao tem furo quando um hook nao dispara.
 
-Medido ao vivo: com tres sessoes abertas, o herdr concordou com a nossa API nos
-tres estados — depois dos consertos de 31/07. Antes deles, ele ja sabia a
-resposta certa de uma sessao que a nossa API errava havia dez minutos.
+NAO E O `herdr` ANTIGO
+O multiplexador anterior (`herdr agent list`) continua instalado e sem servidor.
+Enquanto este modulo perguntava a ele, o painel ficou sem os agentes do Pi.
 
-POR QUE A CLI E NAO O SOCKET
-O socket e NDJSON, e no Windows um named pipe cujo nome e o caminho inteiro
-(`\\\\.\\pipe\\C:\\Users\\...\\herdr.sock`). Nao ha caminho stdlib para ele:
-`open()` normaliza o caminho e tropeca no `C:` do meio, e `CreateFileW` devolve
-erro 123 (nome invalido). A CLI devolve JSON, e a documentacao do proprio herdr
-manda usar ela para automacao. Medido: mediana de 19 ms por chamada.
+DOIS CAMINHOS
+A LISTA vem direto do soquete, uma pergunta a cada 2 s: 6 ms medidos, contra 70
+da CLI, e a CLI ainda LIGARIA o nucleo que voce desligou. Ler a tela e escrever
+nela passam pela CLI, que traz prazo e a espera pelo rascunho de quem digita.
 """
 
 import json
 import os
 import shutil
+import socket
 import subprocess
 import threading
 import time
@@ -47,28 +46,31 @@ SEM_JANELA = 0x08000000 if os.name == "nt" else 0
 _retrato = {"online": False, "agents": [], "ts": 0.0}
 _lock = threading.Lock()
 
-# Instalacao padrao no Windows. Só e consultada depois do PATH.
+# Instalacao padrao. Só e consultada depois do PATH.
 CAMINHOS_PADRAO = (
     os.path.join(os.environ.get("LOCALAPPDATA", ""),
-                 "Programs", "Herdr", "bin", "herdr.exe"),
-    "/usr/local/bin/herdr",
-    os.path.expanduser("~/.local/bin/herdr"),
+                 "Programs", "herdr-core", "herdr-core.exe"),
+    os.path.expanduser("~/.local/bin/herdr-core"),
 )
+
+# Onde o nucleo escuta. O herdr-core poe a variavel em todo terminal dele; a API
+# sobe no logon, fora de um, e usa o nome da sessao padrao.
+SOQUETE = os.environ.get("HC_TERMINAL_SOCKET") or (
+    rf"\\.\pipe\herdr-core-{os.environ.get('USERNAME', '')}-default.sock"
+    if os.name == "nt" else
+    os.path.expanduser("~/.local/state/herdr-core/default/default.sock"))
 
 
 def achar_binario():
-    """O executavel do herdr, ou None quando ele nao esta instalado.
+    """O executavel do herdr-core, ou None quando ele nao esta instalado.
 
     None nao e erro: a API funciona exatamente como antes sem o herdr.
     """
-    p = os.environ.get("HERDR_BIN_PATH")
-    if p and os.path.isfile(p):
-        return p
-    p = shutil.which("herdr")
+    p = shutil.which("herdr-core")
     if p:
         return p
     for c in CAMINHOS_PADRAO:
-        if c and os.path.isfile(c):
+        if os.path.isfile(c):
             return c
     return None
 
@@ -76,7 +78,7 @@ def achar_binario():
 def repo_de(cwd):
     """Ultimo componente do caminho, nos dois separadores.
 
-    O herdr devolve o cwd do pane; a nossa statusline devolve o nome do repo. Um
+    O herdr devolve o cwd do terminal; a nossa statusline, o nome do repo. Um
     `basename` aproxima os dois o bastante para a mesma coluna da tela.
     """
     if not cwd:
@@ -86,128 +88,84 @@ def repo_de(cwd):
 
 
 def parse_agentes(saida):
-    """Le a saida de `herdr agent list`.
+    """Le a resposta do `terminal.list`. None quando nao deu para saber.
 
-    Na duvida devolve lista vazia. Uma CLI que mudou de formato tem que
-    silenciar este modulo, nunca derrubar o painel.
+    None e [] sao coisas diferentes de proposito: [] significa "o herdr esta no
+    ar e nao ha agente nenhum". Tratar formato estranho como [] esvaziaria o
+    painel.
     """
     try:
-        d = json.loads(saida)
-    except (ValueError, TypeError):
-        return []
-    if not isinstance(d, dict):
-        return []
-    resultado = d.get("result")
-    if not isinstance(resultado, dict):
-        # "result" pode vir ausente, ou truthy mas do tipo errado (lista,
-        # string, bool, numero) — nenhum desses tem `.get`.
-        resultado = {}
-    agentes = resultado.get("agents")
-    if not isinstance(agentes, list):
-        return []
+        terminais = json.loads(saida)["result"]["terminals"]
+    except (ValueError, TypeError, KeyError):
+        return None
+    if not isinstance(terminais, list):
+        return None
 
     fora = []
-    for a in agentes:
-        if not isinstance(a, dict):
+    for t in terminais:
+        # Terminal sem agente (um shell, um servidor) nao fala de estado.
+        status = t.get("status") if isinstance(t, dict) else None
+        if not isinstance(status, dict):
             continue
-        pane = a.get("pane_id")
-        estado = a.get("agent_status")
-        # Sem pane_id nao ha como casar com as nossas sessoes; sem estado nao ha
-        # o que dizer. Os dois sao obrigatorios.
+        pane, estado = t.get("address"), status.get("state")
         if not isinstance(pane, str) or not isinstance(estado, str):
             continue
-        cwd = a.get("cwd") or ""
-        # `state_change_seq`: contador monotonico do herdr que anda a cada
-        # transicao. E o UNICO sinal de tempo que ele da — nao ha timestamp em
-        # `agent list`, `agent get` nem `agent explain`. Serve para `carimbar`
-        # saber que houve mudanca mesmo quando o estado parece o mesmo
-        # (working -> idle -> working inteiro entre duas consultas). Tipo
-        # errado ou ausente vira None, e o carimbo cai em comparar o estado.
-        seq = a.get("state_change_seq")
-        if isinstance(seq, bool) or not isinstance(seq, int):
-            seq = None
-        # O id da sessao que a CLI informa ao herdr. O Pi poe esse id no nome
-        # do `.jsonl` da sessao, e e assim que modelos.rodape_pi acha o arquivo
-        # sem adivinhar por cwd. Vazio quando o herdr nao sabe.
-        sessao = a.get("agent_session")
-        sessao = sessao.get("value") if isinstance(sessao, dict) else None
-        fora.append({
-            "pane_id": pane,
-            "state": estado,
-            "agent": a.get("agent") or "",
-            "cwd": cwd,
-            "repo": repo_de(cwd),
-            "focused": bool(a.get("focused")),
-            "name": a.get("name") or "",
-            "seq": seq,
-            "agent_session": sessao if isinstance(sessao, str) else "",
-        })
+        agente = str(status.get("app") or "")
+        if agente == "claude-code":
+            agente = "claude"
+        # "mac/t3": terminal de outra maquina. O Claude de la ja chega pela API
+        # de la, e a placa mostraria o mesmo agente duas vezes.
+        if "/" in pane and agente == "claude":
+            continue
+        # `done` dura ate o turno seguinte. O aplicativo do herdr anota o numero
+        # do turno que voce ja viu, e visto ele e um parado como os outros.
+        visto = (t.get("labels") or {}).get("herdr.seen")
+        if estado == "done" and visto == str(t.get("turn")):
+            estado = "idle"
+        # A pasta do programa que esta na frente, e nao a de quando o terminal
+        # abriu: o Pi roda em D:\\workspace\\x dentro de um shell aberto em D:\\.
+        cwd = (t.get("foreground") or {}).get("cwd") or t.get("cwd") or ""
+        ms = t.get("status_ms")
+        fora.append({"pane_id": pane, "state": estado, "agent": agente,
+                     "cwd": cwd, "repo": repo_de(cwd),
+                     "state_ts": ms / 1000 if isinstance(ms, int) else None})
     return fora
 
 
-def carimbar(anteriores, novos, now):
-    """Preenche `state_ts` em cada agente: desde quando ele esta neste estado.
-
-    POR QUE O CARIMBO E NOSSO
-    O herdr nao tem relogio. Ele diz o estado e o `state_change_seq`, e nada
-    mais — entao "ha quanto tempo" so existe se alguem observar a transicao. O
-    sensor deste modulo ja consulta a cada 2 s, e e ele quem observa: chamar
-    isto de dentro do `_aplicar` amarra a resolucao do dado a CONSULTA_S, e nao
-    ao ritmo de quem pede o /status.
-
-    POR QUE PANE NOVO FICA `None`
-    Um Codex que ja estava rodando quando a API subiu nao tem historia aqui.
-    Carimbar `now` diria "5s" para um turno de dez minutos — uma mentira com
-    cara de verdade, que e o defeito que este projeto mais persegue. Sem
-    carimbo o painel simplesmente nao desenha numero, e o primeiro turno
-    seguinte ja aparece certo.
-
-    Nao guarda estado: a memoria e a propria lista anterior, o que mantem esta
-    funcao pura e o pane que sumiu morto junto com ela.
-    """
-    antes = {a["pane_id"]: a for a in anteriores}
-    saida = []
-    for a in novos:
-        novo = dict(a)
-        velho = antes.get(a["pane_id"])
-        if velho is None:
-            novo["state_ts"] = None
-        else:
-            # Com `seq` dos dois lados a comparacao e por ele; sem, pelo estado
-            # — que erra o turno reiniciado entre consultas, mas e o melhor que
-            # um herdr sem o campo permite.
-            seq_novo, seq_velho = a.get("seq"), velho.get("seq")
-            mudou = (seq_novo != seq_velho
-                     if seq_novo is not None and seq_velho is not None
-                     else a["state"] != velho["state"])
-            novo["state_ts"] = now if mudou else velho.get("state_ts")
-        saida.append(novo)
-    return saida
+def _pedir(metodo):
+    """Uma pergunta ao nucleo: uma linha de JSON para la, uma para ca."""
+    pedido = json.dumps({"jsonrpc": "2.0", "id": 1, "method": metodo,
+                         "params": {}}).encode() + b"\n"
+    resposta = b""
+    if os.name == "nt":
+        # shortcut: o pipe nao tem prazo, e um nucleo travado prende esta thread;
+        # o painel cai para `online: false` sozinho. Se acontecer, overlapped I/O.
+        with open(SOQUETE, "r+b", buffering=0) as canal:
+            canal.write(pedido)
+            while not resposta.endswith(b"\n"):
+                pedaco = canal.read(65536)
+                if not pedaco:
+                    break
+                resposta += pedaco
+        return resposta.decode("utf-8", "replace")
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as canal:
+        canal.settimeout(TIMEOUT_S)
+        canal.connect(SOQUETE)
+        canal.sendall(pedido)
+        while not resposta.endswith(b"\n"):
+            pedaco = canal.recv(65536)
+            if not pedaco:
+                break
+            resposta += pedaco
+    return resposta.decode("utf-8", "replace")
 
 
-def consultar(binario):
-    """Uma consulta. Devolve a lista, ou None quando nao deu para saber.
-
-    None e [] sao coisas diferentes de proposito: [] significa "o herdr esta no
-    ar e nao ha agente nenhum", e None significa "nao consegui perguntar".
-    Tratar os dois igual esvaziaria o painel a cada piscada do servidor.
-    """
+def consultar():
+    """Uma consulta. Devolve a lista, ou None quando nao deu para saber."""
     try:
-        # encoding explicito: sem ele o subprocess decodifica pelo locale
-        # (cp1252 no Windows) e um caractere fora dessa tabela — acento no nome
-        # de um pane, por exemplo — estoura dentro da thread leitora e volta
-        # como stdout vazio. Medido em `ler_pane`, onde a tela do terminal traz
-        # caixa e seta o tempo todo; aqui e menos provavel porque o JSON escapa
-        # nao-ASCII, mas o custo de blindar e uma linha.
-        r = subprocess.run([binario, "agent", "list"],
-                           capture_output=True, text=True,
-                           encoding="utf-8", errors="replace",
-                           timeout=TIMEOUT_S, creationflags=SEM_JANELA)
-    except (OSError, ValueError, subprocess.SubprocessError):
+        return parse_agentes(_pedir("terminal.list"))
+    except OSError:
         return None
-    if r.returncode != 0:
-        return None
-    return parse_agentes(r.stdout)
 
 
 def _aplicar(agentes, ao_consultar=None):
@@ -222,13 +180,9 @@ def _aplicar(agentes, ao_consultar=None):
         if agentes is None:
             _retrato["online"] = False
         else:
-            agora = time.time()
-            # O carimbo entra AQUI, e nao em quem le: a resolucao de "ha quanto
-            # tempo" passa a ser a do sensor (CONSULTA_S), e nao a do ritmo com
-            # que alguem pede o /status. A lista guardada e a memoria.
             _retrato["online"] = True
-            _retrato["agents"] = carimbar(_retrato["agents"], agentes, agora)
-            _retrato["ts"] = agora
+            _retrato["agents"] = agentes
+            _retrato["ts"] = time.time()
 
     # Avisa DEPOIS de gravar, e com o mesmo `online` que snapshot() devolveria:
     # quem escuta tem que ver a mesma verdade que quem le, guarda de frescor
@@ -259,14 +213,13 @@ def snapshot():
                 "ts": _retrato["ts"]}
 
 
-def _laco(binario, ao_consultar=None):
+def _laco(ao_consultar=None):
     while True:
         try:
-            _aplicar(consultar(binario), ao_consultar=ao_consultar)
+            _aplicar(consultar(), ao_consultar=ao_consultar)
         except Exception:
             # O sensor e um extra: um erro nao previsto aqui (e nao coberto
-            # pelo try/except de `consultar`, que ja trata os casos normais de
-            # subprocess) nao pode matar a thread. Uma thread morta congelava
+            # pelo try/except de `consultar`) nao pode matar a thread. Uma thread morta congelava
             # `_retrato` para sempre antes da guarda de frescor em snapshot();
             # com ela, o pior caso agora e `online` virar False depois de
             # RETRATO_MAX_IDADE_S — nunca um retrato imovel eternamente vivo.
@@ -290,7 +243,7 @@ def start(ao_consultar=None):
     if not binario:
         return None
     _binario_ativo = binario
-    t = threading.Thread(target=_laco, args=(binario, ao_consultar), daemon=True)
+    t = threading.Thread(target=_laco, args=(ao_consultar,), daemon=True)
     t.start()
     return binario
 
@@ -328,7 +281,7 @@ def enviar(pane_id, texto):
     if not binario or not pane_id or not texto:
         return False
     try:
-        r = subprocess.run([binario, "pane", "run", pane_id, texto],
+        r = subprocess.run([binario, "send", pane_id, texto],
                            capture_output=True, text=True,
                            encoding="utf-8", errors="replace",
                            timeout=TIMEOUT_S, creationflags=SEM_JANELA)
@@ -337,8 +290,7 @@ def enviar(pane_id, texto):
     return r.returncode == 0
 
 
-# Quantas linhas da tela pedir. O formulario de aprovacao cabe folgado em 50, e
-# pedir mais so aumenta o texto que o parser tem que varrer a cada leitura.
+# Quantas linhas da tela devolver. O formulario de aprovacao cabe folgado em 50.
 LER_LINHAS = 50
 
 # As UNICAS teclas que este modulo manda. A lista branca mora aqui, no modulo
@@ -352,39 +304,36 @@ LER_LINHAS = 50
 # alto demais.
 TECLAS_OK = ("Up", "Down", "Enter")
 
+# O unico nome que o herdr-core escreve diferente; o resto so muda de caixa.
+TECLA_HC = {"Escape": "esc"}
 
-def ler_pane(pane_id, linhas=LER_LINHAS, source="recent", formato="text"):
-    """A tela de um pane, em texto cru. String vazia quando nao deu para ler.
+
+def ler_pane(pane_id, linhas=LER_LINHAS):
+    """As ultimas `linhas` da tela de um pane, em texto. Vazia se nao deu.
 
     Vazio significa "nao consegui", e quem chama trata como "sem formulario" —
     que e o comportamento seguro: o painel mostra o bloqueio sem botao, em vez
     de mostrar um botao que talvez nao corresponda ao que esta na tela.
 
-    `source` default "recent" porque quem le formulario precisa de historico: a
-    pergunta pode ter rolado para fora da area visivel. A tela de terminal pede
-    "visible", que e o viewport — e o viewport e o que a trava de resolucao
-    reflowou e o que a rolagem nativa move.
-
-    `--format` default "text" porque o parser de formulario casa expressao
-    regular, e os codigos de cor no meio das linhas quebrariam o match. A tela
-    de terminal pede "ansi": la a cor E o conteudo, e quem a interpreta e o
-    `sgr.py` deste lado mais o `lib/termparse` da placa.
+    So a tela, sem o historico: pedir historico faria o herdr-core ROLAR o
+    programa na sua frente para copia-lo.
     """
     binario = _binario_ativo or achar_binario()
     if not binario or not pane_id:
         return ""
     try:
-        r = subprocess.run([binario, "pane", "read", pane_id,
-                            "--source", source, "--lines", str(linhas),
-                            "--format", formato],
+        # encoding explicito: sem ele o subprocess decodifica pelo locale
+        # (cp1252 no Windows), e a caixa e as setas da tela estouram dentro da
+        # thread leitora, que devolve stdout None.
+        r = subprocess.run([binario, "read", pane_id],
                            capture_output=True, text=True,
                            encoding="utf-8", errors="replace",
                            timeout=TIMEOUT_S, creationflags=SEM_JANELA)
     except (OSError, ValueError, subprocess.SubprocessError):
         return ""
-    # `or ""` e nao `r.stdout` direto: com decodificacao falha o subprocess
-    # devolve None aqui, e o None viajaria ate estourar longe deste modulo.
-    return (r.stdout or "") if r.returncode == 0 else ""
+    if r.returncode != 0:
+        return ""
+    return "\n".join((r.stdout or "").rstrip().splitlines()[-linhas:])
 
 
 def enviar_teclas(pane_id, teclas, permitidas=TECLAS_OK):
@@ -406,7 +355,8 @@ def enviar_teclas(pane_id, teclas, permitidas=TECLAS_OK):
     if not all(t in permitidas for t in teclas):
         return False
     try:
-        r = subprocess.run([binario, "pane", "send-keys", pane_id, *teclas],
+        r = subprocess.run([binario, "keys", pane_id,
+                            *(TECLA_HC.get(t, t.lower()) for t in teclas)],
                            capture_output=True, text=True,
                            encoding="utf-8", errors="replace",
                            timeout=TIMEOUT_S, creationflags=SEM_JANELA)

@@ -1113,7 +1113,7 @@ def modelo_do_orfao(agente, cwd):
     return v
 
 
-def tela_do_orfao(pane_id, agente="", sessao=None):
+def tela_do_orfao(pane_id, agente=""):
     """O rodape da tela de um pane: `{"model", "context_pct"}`, ou `{}`.
 
     A sonda irma de `modelo_do_orfao`, e ela existe porque as CLIs da familia
@@ -1122,21 +1122,18 @@ def tela_do_orfao(pane_id, agente="", sessao=None):
     contexto de quem nao e o Claude Code: o herdr nao reporta contexto para
     ninguem, e a nossa statusline so roda dentro do Claude Code.
 
-    `--lines 3` e nao as 50 de `LER_LINHAS`: no modo `visible` o herdr devolve
-    as ULTIMAS linhas do viewport, e o rodape esta entre elas (medido: 3 linhas
-    ja trazem o modelo, o contexto e o modo). Ler 50 so daria mais prosa para o
-    parser varrer — e mais chance de a conversa citar a frase que ele procura.
+    3 linhas e nao as 50 de `LER_LINHAS`: sao as ULTIMAS da tela, e o rodape
+    esta entre elas (medido: ja trazem o modelo, o contexto e o modo). Ler 50 so
+    daria mais prosa para o parser varrer — e mais chance de a conversa citar a
+    frase que ele procura.
 
     Divide o cache, o TTL e a poda com `modelo_do_orfao`, com a chave marcada
     para os dois nunca colidirem: e a mesma pergunta ("o que da para saber de um
     agente que so o herdr enxerga?"), feita a cada /status, e um cache proprio
     seria a segunda copia da mesma trava.
 
-    O PI e a excecao, e por isso `agente` e `sessao`: o rodape que ele desenha
-    muda com o tema e as extensoes, e nao escreve o `context N% used` que o
-    parser procura — a barra de contexto dele ficava vazia. Os mesmos dois
-    numeros saem do arquivo da sessao dele, pelo id que o herdr informa (ver
-    `modelos.rodape_pi`).
+    O PI tem leitor proprio, e por isso `agente`: o rodape dele nao escreve o
+    `context N% used`, e traz tambem o esforco (ver `modelos.rodape_pi`).
     """
     global _sondas_falhas
     if not pane_id:
@@ -1150,11 +1147,8 @@ def tela_do_orfao(pane_id, agente="", sessao=None):
 
     falhou = False
     try:
-        if agente == "pi":
-            v = modelos.rodape_pi(sessao)
-        else:
-            v = modelos.rodape_da_tela(
-                herdr.ler_pane(pane_id, linhas=3, source="visible"))
+        ler = modelos.rodape_pi if agente == "pi" else modelos.rodape_da_tela
+        v = ler(herdr.ler_pane(pane_id, linhas=3))
     except Exception:
         # Mesmo cinto de seguranca de `modelo_do_orfao`, e pelo mesmo motivo: um
         # defeito na sonda nao pode derrubar o /status, mas tem que deixar
@@ -1280,9 +1274,9 @@ def build_agents(live_items, retrato=None):
         modelo_orfao = modelo_do_orfao(a["agent"], a["cwd"])
         # O rodape da tela dele, quando a CLI escreve um. E de onde sai o
         # contexto — e o modelo, para as CLIs que nao gravam turno em disco.
-        rodape = tela_do_orfao(a["pane_id"], a["agent"],
-                               a.get("agent_session"))
+        rodape = tela_do_orfao(a["pane_id"], a["agent"])
         ctx_orfao = rodape.get("context_pct")
+        esforco = effort_label(rodape.get("effort"))
         agents.append({
             "session_id": a["pane_id"],
             "repo": a["repo"],
@@ -1290,7 +1284,7 @@ def build_agents(live_items, retrato=None):
             # A sonda de disco primeiro: ela devolve o nome ja arrumado por
             # `modelos.bonito`, e o rodape entrega o identificador cru da CLI.
             "model": modelo_orfao or rodape.get("model"),
-            "effort": None,
+            "effort": esforco,
             "context_pct": ctx_orfao,
             # A mesma cor das nossas sessoes agora que ha numero. Verde fixo era
             # a consequencia de `context_pct` ser sempre None aqui: um orfao com
@@ -1301,10 +1295,7 @@ def build_agents(live_items, retrato=None):
             "done": a["state"] == "done",
             "agent": a["agent"],
             "app": False,
-            # Ha quanto tempo ele esta neste estado. O herdr nao tem relogio: o
-            # carimbo vem da transicao que o sensor observou (herdr.carimbar), e
-            # e None ate a primeira delas — um agente que ja estava rodando
-            # quando a API subiu nao tem como saber desde quando.
+            # Ha quanto tempo ele esta neste estado, pelo relogio do herdr.
             "state_age": (int(now - a["state_ts"])
                           if a.get("state_ts") else None),
             "event": "herdr",
@@ -1326,7 +1317,7 @@ def build_agents(live_items, retrato=None):
             "line": agent_line(a["repo"], None,
                                modelo_orfao or rodape.get("model")
                                or agent_label(a["agent"]),
-                               ctx_orfao, None),
+                               ctx_orfao, esforco),
         })
 
     # Quem precisa de você primeiro; depois, maior contexto. Um agente bloqueado
@@ -1539,13 +1530,17 @@ def corrigir_estado(rec, now):
 
 
 def corrigir_estado_se_couber(rec, now):
-    """`corrigir_estado`, mas so quando o motor de deducao esta valendo.
+    """`corrigir_estado`, mas so para quem o herdr nao esta mandando.
 
     Com o herdr mandando, deduzir seria pior do que inutil: as duas fontes
     disputariam o mesmo campo, e a que erra mais teria a ultima palavra por
     chegar depois. `fundir` ja aplica o estado do herdr no caminho de leitura.
+
+    Ele so manda em quem ele VE. A sessao do app de desktop, ou a de um terminal
+    de fora, continua dependendo da deducao mesmo com o herdr no ar.
     """
-    if motor.atual() != motor.HOOKS:
+    if motor.atual() != motor.HOOKS and rec.get("herdr_pane_id") \
+            and not pane_sumiu(rec, herdr.snapshot()):
         return None
     return corrigir_estado(rec, now)
 
@@ -2392,7 +2387,7 @@ class Handler(BaseHTTPRequestHandler):
             forms = bloqueio.formularios(r["agents"])
             self._send(200, {"online": r["online"], "panes": [
                 {"pane_id": a["pane_id"], "agent": a.get("agent") or "", "state": a["state"],
-                 "sessao": a.get("agent_session") or "", "cwd": a.get("cwd") or "",
+                 "sessao": "", "cwd": a.get("cwd") or "",
                  "bloqueio": forms.get(a["pane_id"])} for a in r["agents"]]})
         elif path == "/ler":
             # ?pane_id=wF:p2 — a tela visivel de um agente, em texto, para o
@@ -2405,7 +2400,7 @@ class Handler(BaseHTTPRequestHandler):
             elif pane not in {a["pane_id"] for a in herdr.snapshot()["agents"]}:
                 self._send(404, {"error": "pane sem agente do herdr", "pane_id": pane})
             else:
-                self._send(200, {"pane": pane, "texto": herdr.ler_pane(pane, linhas=60, source="visible")})
+                self._send(200, {"pane": pane, "texto": herdr.ler_pane(pane, linhas=60)})
         elif path == "/sessions":
             with _lock:
                 prune()
@@ -2699,7 +2694,7 @@ class Handler(BaseHTTPRequestHandler):
                 # canal mais frequente: a statusline publica a cada 10s contra
                 # so um evento de ciclo de vida, entao uma sessao parada pareia
                 # bem mais cedo. Nao e heuristica nova nenhuma — e o mesmo
-                # HERDR_PANE_ID, disponivel aqui porque statusline.cjs tambem
+                # HC_TERMINAL_ID, disponivel aqui porque statusline.cjs tambem
                 # roda dentro do pane do herdr.
                 rec["herdr_pane_id"] = data["herdr_pane_id"]
             rec.setdefault("state_ts", 0)

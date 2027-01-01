@@ -142,7 +142,7 @@ void test_o_alvo_da_direita_termina_no_fim_do_card(void) {
 }
 
 
-// ---- O palco e a lista de parados ----
+// ---- As ruas dos agentes ----
 // O mesmo desenho responde ao dedo (em pe) e e pintado: a geometria e uma so.
 
 static void confereAlvo(const Alvo &a, int x, int y, int w, int h) {
@@ -152,148 +152,67 @@ static void confereAlvo(const Alvo &a, int x, int y, int w, int h) {
     TEST_ASSERT_EQUAL_INT(h, a.h);
 }
 
-// As medidas do desenho aprovado em 23/12/2026.
-void test_palco_deitado_um_rodando_e_cinco_parados(void) {
-    const PalcoGeo g = geometriaDoPalco(1, 5, false);
-    TEST_ASSERT_EQUAL_INT(1, (int)g.ativos.size());
-    TEST_ASSERT_EQUAL_INT(5, (int)g.parados.size());
-    confereAlvo(g.ativos[0], 14, 206, 192, 56);
-    confereAlvo(g.parados[0], 212, 206, 124, 16);
-    confereAlvo(g.parados[2], 212, 246, 124, 16);
-    confereAlvo(g.parados[4], 342, 226, 124, 16);
-    confereAlvo(g.rotulo, 342, 246, 124, 16);          // a vaga que sobrou
+// As medidas do desenho aprovado em 01/01/2027.
+void test_ruas_deitadas(void) {
+    const RuasGeo g = ruasDosAgentes(4, false);
+    TEST_ASSERT_EQUAL_INT(1, (int)g.ruas.size());
+    TEST_ASSERT_EQUAL_INT(1, g.esc);
+    confereAlvo(g.ruas[0], 14, 206, 452, 61);
+    confereAlvo(g.lotes[0], 14, 206, 113, 61);
+    confereAlvo(g.lotes[3], 353, 206, 113, 61);
+    // Um agente so nao ganha a rua inteira: a placa dele teria 444 px.
+    TEST_ASSERT_EQUAL_INT(150, ruasDosAgentes(1, false).lotes[0].w);
+    // Doze lado a lado: ninguem que dorme fica atras de um "+N".
+    TEST_ASSERT_EQUAL_INT(1, (int)ruasDosAgentes(12, false).ruas.size());
 }
 
-void test_palco_deitado_divide_conforme_enche(void) {
-    PalcoGeo g = geometriaDoPalco(2, 4, false);        // dois, lado a lado
-    confereAlvo(g.ativos[0], 14, 206, 158, 56);
-    confereAlvo(g.ativos[1], 178, 206, 158, 56);
-    confereAlvo(g.parados[3], 342, 248, 124, 13);      // quatro numa coluna so
-    TEST_ASSERT_EQUAL_INT(0, g.rotulo.w);
-    g = geometriaDoPalco(3, 3, false);                 // tres
-    confereAlvo(g.ativos[2], 232, 206, 103, 56);
-    confereAlvo(g.parados[2], 342, 246, 124, 16);
-    g = geometriaDoPalco(4, 2, false);                 // quatro: grade 2x2
-    confereAlvo(g.ativos[3], 177, 236, 159, 26);
-    confereAlvo(g.rotulo, 342, 246, 124, 16);
-    TEST_ASSERT_EQUAL_INT(16, geometriaDoPalco(6, 2, false).ativos[5].h);
+void test_ruas_em_pe(void) {
+    RuasGeo g = ruasDosAgentes(3, true);
+    TEST_ASSERT_EQUAL_INT(2, (int)g.ruas.size());
+    TEST_ASSERT_EQUAL_INT(2, g.esc);
+    confereAlvo(g.lotes[1], 160, 228, 146, 110);
+    confereAlvo(g.lotes[2], 14, 346, 146, 110);
+    g = ruasDosAgentes(5, true);                       // enche a altura em tres ruas
+    TEST_ASSERT_EQUAL_INT(1, g.esc);
+    confereAlvo(g.lotes[4], 14, 384, 146, 72);
+    g = ruasDosAgentes(8, true);
+    TEST_ASSERT_EQUAL_INT(3, (int)g.ruas.size());
+    TEST_ASSERT_EQUAL_INT(1, g.esc);
+    confereAlvo(g.lotes[7], 111, 384, 97, 72);
+    g = ruasDosAgentes(12, true);
+    TEST_ASSERT_EQUAL_INT(3, (int)g.ruas.size());
+    confereAlvo(g.lotes[11], 233, 384, 73, 72);
 }
 
-// Vao morto na direita ja foi reclamado: sem parado o palco toma a linha toda.
-void test_palco_sem_parado_ocupa_a_linha(void) {
-    PalcoGeo g = geometriaDoPalco(1, 0, false);
-    confereAlvo(g.ativos[0], 14, 206, 452, 56);
-    TEST_ASSERT_EQUAL_INT(0, g.rotulo.w);
-    g = geometriaDoPalco(2, 0, false);
-    confereAlvo(g.ativos[1], 243, 206, 223, 56);
-}
-
-void test_palco_apagado_nao_sai_do_lugar(void) {
-    PalcoGeo g = geometriaDoPalco(0, 6, false);
-    confereAlvo(g.apagado, 14, 206, 192, 56);
-    TEST_ASSERT_EQUAL_INT(6, (int)g.parados.size());
-    TEST_ASSERT_EQUAL_INT(0, g.rotulo.w);
-    g = geometriaDoPalco(0, 6, true);
-    confereAlvo(g.apagado, 14, 228, 292, 56);
-    TEST_ASSERT_EQUAL_INT(6, (int)g.parados.size());
-}
-
-void test_palco_em_pe(void) {
-    PalcoGeo g = geometriaDoPalco(1, 5, true);
-    confereAlvo(g.ativos[0], 14, 228, 292, 56);
-    confereAlvo(g.parados[0], 14, 290, 292, 24);
-    confereAlvo(g.parados[4], 14, 402, 292, 24);
-    TEST_ASSERT_EQUAL_INT(0, g.rotulo.w);
-    // Dois cartoes altos enquanto a lista couber embaixo; depois, dois baixos.
-    TEST_ASSERT_EQUAL_INT(56, geometriaDoPalco(2, 3, true).ativos[0].h);
-    TEST_ASSERT_EQUAL_INT(26, geometriaDoPalco(2, 4, true).ativos[0].h);
-    TEST_ASSERT_EQUAL_INT(5, (int)geometriaDoPalco(3, 5, true).parados.size());
-}
-
-// Quem nao coube vira a contagem, na ultima vaga da lista.
-void test_palco_corta_no_que_cabe(void) {
-    PalcoGeo g = geometriaDoPalco(1, 9, false);
-    TEST_ASSERT_EQUAL_INT(5, (int)g.parados.size());
-    confereAlvo(g.rotulo, 342, 246, 124, 16);
-    g = geometriaDoPalco(2, 5, false);
-    TEST_ASSERT_EQUAL_INT(3, (int)g.parados.size());
-    confereAlvo(g.rotulo, 342, 248, 124, 13);
-    g = geometriaDoPalco(1, 7, true);
-    TEST_ASSERT_EQUAL_INT(5, (int)g.parados.size());
-    confereAlvo(g.rotulo, 14, 430, 292, 24);
-    TEST_ASSERT_EQUAL_INT(PALCO_MAX, (int)geometriaDoPalco(9, 3, false).ativos.size());
-    TEST_ASSERT_EQUAL_INT(PALCO_MAX, (int)geometriaDoPalco(9, 3, true).ativos.size());
-}
-
-// Qualquer combinacao: nada sai da area das sessoes e nada pisa no vizinho — um
-// alvo por cima do outro abriria o terminal da sessao errada.
-void test_palco_nada_sobrepoe_nem_sai_da_area(void) {
-    for (bool emPe : {false, true})
-        for (int n = 0; n <= 8; n++)
-            for (int p = 0; p <= 12; p++) {
-                if (!n && !p) continue;
-                const PalcoGeo g = geometriaDoPalco(n, p, emPe);
-                std::vector<Alvo> v = g.ativos;
-                v.insert(v.end(), g.parados.begin(), g.parados.end());
-                if (g.rotulo.w)  v.push_back(g.rotulo);
-                if (g.apagado.w) v.push_back(g.apagado);
-                TEST_ASSERT_EQUAL(n == 0, g.apagado.w > 0);
-                // Ninguem some calado: ou a sessao tem linha, ou ha a contagem.
-                TEST_ASSERT_TRUE((int)g.parados.size() == p || g.rotulo.w > 0);
-                for (size_t i = 0; i < v.size(); i++) {
-                    const Alvo &a = v[i];
-                    TEST_ASSERT_TRUE(a.w > 0 && a.h > 0);
-                    TEST_ASSERT_TRUE(a.x >= 14 && a.x + a.w <= (emPe ? 306 : 466));
-                    TEST_ASSERT_TRUE(a.y >= (emPe ? 228 : 206) &&
-                                     a.y + a.h <= (emPe ? 456 : 262));
-                    for (size_t j = 0; j < i; j++)
-                        TEST_ASSERT_TRUE(a.x >= v[j].x + v[j].w || v[j].x >= a.x + a.w ||
-                                         a.y >= v[j].y + v[j].h || v[j].y >= a.y + a.h);
-                }
+// Nada sai da area das sessoes, todo lote esta dentro de uma rua e nenhum pisa no
+// vizinho — um alvo por cima do outro abriria o terminal do agente errado.
+void test_lotes_nao_se_sobrepoem_nem_saem_da_rua(void) {
+    for (bool emPe : {false, true}) {
+        TEST_ASSERT_TRUE(ruasDosAgentes(0, emPe).lotes.empty());
+        for (int n = 1; n <= 16; n++) {
+            const RuasGeo g = ruasDosAgentes(n, emPe);
+            const auto &v = g.lotes;
+            TEST_ASSERT_EQUAL_INT(n < LOTES_MAX ? n : LOTES_MAX, (int)v.size());
+            for (const Alvo &r : g.ruas)
+                TEST_ASSERT_TRUE(r.x == 14 && r.x + r.w == (emPe ? 306 : 466) &&
+                                 r.y >= (emPe ? 228 : 206) &&
+                                 r.y + r.h <= (emPe ? 456 : 267));
+            for (size_t i = 0; i < v.size(); i++) {
+                const Alvo &a = v[i];
+                // O bicho e o poste cabem no lote, e o bicho embaixo do poste.
+                TEST_ASSERT_TRUE(a.w >= 32 * g.esc + 5);
+                TEST_ASSERT_TRUE(a.h - RUA_PE >= 22 * g.esc + 6);
+                bool dentroDeUma = false;
+                for (const Alvo &r : g.ruas)
+                    dentroDeUma |= a.y == r.y && a.h == r.h && a.x >= r.x &&
+                                   a.x + a.w <= r.x + r.w;
+                TEST_ASSERT_TRUE(dentroDeUma);
+                for (size_t j = 0; j < i; j++)
+                    TEST_ASSERT_TRUE(a.x >= v[j].x + v[j].w || v[j].x >= a.x + a.w ||
+                                     a.y >= v[j].y + v[j].h || v[j].y >= a.y + a.h);
             }
-}
-
-// ---- A borda dos cartoes acesos ----
-// A luz anda pixel a pixel: o caminho tem que ser continuo, fechado, sem repetir
-// ponto, e cobrir as pontas de cada linha do cartao — senao a borda aparece com
-// falha no canto.
-void test_a_borda_e_um_caminho_fechado_no_contorno(void) {
-    const int casos[][2] = {{192, 56}, {103, 56}, {159, 26}, {159, 16}, {292, 56}};
-    for (const auto &t : casos) {
-        const int w = t[0], h = t[1], P = perimetro(w, h);
-        std::vector<char> visto(w * h, 0);
-        int ai, aj;
-        pontoDaBorda(P - 1, w, h, ai, aj);
-        for (int k = 0; k < P; k++) {
-            int i, j;
-            pontoDaBorda(k, w, h, i, j);
-            TEST_ASSERT_TRUE(i >= 0 && i < w && j >= 0 && j < h);
-            TEST_ASSERT_FALSE(visto[j * w + i]);
-            visto[j * w + i] = 1;
-            TEST_ASSERT_TRUE(abs(i - ai) <= 1 && abs(j - aj) <= 1);
-            ai = i; aj = j;
-        }
-        for (int j = 0; j < h; j++) {
-            TEST_ASSERT_TRUE(visto[j * w + recuoDaBorda(j, h)]);
-            TEST_ASSERT_TRUE(visto[j * w + w - 1 - recuoDaBorda(j, h)]);
-        }
-        for (int i = 0; i < w; i++) {
-            TEST_ASSERT_TRUE(visto[recuoDaBorda(i, w) * w + i]);
-            TEST_ASSERT_TRUE(visto[(h - 1 - recuoDaBorda(i, w)) * w + i]);
         }
     }
-}
-
-// No sentido do relogio, a partir do canto de cima a esquerda.
-void test_a_borda_anda_no_sentido_do_relogio(void) {
-    int i, j;
-    pontoDaBorda(0, 192, 56, i, j);
-    TEST_ASSERT_TRUE(i < 8 && j < 8);
-    pontoDaBorda(50, 192, 56, i, j);
-    TEST_ASSERT_EQUAL_INT(0, j);
-    TEST_ASSERT_TRUE(i > 8);
-    pontoDaBorda(perimetro(192, 56) - 20, 192, 56, i, j);
-    TEST_ASSERT_EQUAL_INT(0, i);                       // a volta fecha subindo
 }
 
 // ---- Os dois aneis da primeira tela DEITADA ----
@@ -398,15 +317,9 @@ int main(int, char **) {
     RUN_TEST(test_o_alvo_cobre_a_coluna_inteira_em_altura);
     RUN_TEST(test_nenhum_alvo_escapa_da_tela);
     RUN_TEST(test_o_alvo_da_direita_termina_no_fim_do_card);
-    RUN_TEST(test_palco_deitado_um_rodando_e_cinco_parados);
-    RUN_TEST(test_palco_deitado_divide_conforme_enche);
-    RUN_TEST(test_palco_sem_parado_ocupa_a_linha);
-    RUN_TEST(test_palco_apagado_nao_sai_do_lugar);
-    RUN_TEST(test_palco_em_pe);
-    RUN_TEST(test_palco_corta_no_que_cabe);
-    RUN_TEST(test_palco_nada_sobrepoe_nem_sai_da_area);
-    RUN_TEST(test_a_borda_e_um_caminho_fechado_no_contorno);
-    RUN_TEST(test_a_borda_anda_no_sentido_do_relogio);
+    RUN_TEST(test_ruas_deitadas);
+    RUN_TEST(test_ruas_em_pe);
+    RUN_TEST(test_lotes_nao_se_sobrepoem_nem_saem_da_rua);
     RUN_TEST(test_linhas_da_fila);
     return UNITY_END();
 }

@@ -391,11 +391,18 @@ os que publicam.
 
 ### O sensor do herdr
 
-O [herdr](https://herdr.dev/docs/agents/) é um multiplexador de terminal que
-lê a TELA RENDERIZADA e reconhece 19 agentes diferentes — não só o Claude
-Code. `server/herdr.py` consulta a CLI dele (`herdr agent list`) numa thread
-de fundo, no mesmo ritmo com que o ESP consulta `/status` (`CONSULTA_S = 2s`),
-e guarda o resultado num retrato em memória.
+O herdr-core (`hc`) é o multiplexador de terminal onde os agentes rodam, e cada
+um diz a ele o próprio estado — não só o Claude Code. `server/herdr.py` pergunta
+a lista (`terminal.list`) direto no soquete do núcleo, numa thread de fundo, no
+mesmo ritmo com que o ESP consulta `/status` (`CONSULTA_S = 2s`), e guarda o
+resultado num retrato em memória. Ler a tela e escrever nela passam pela CLI.
+
+O `herdr` antigo (`herdr agent list`) não serve: ele pode continuar instalado e
+sem servidor, e nesse caso o painel fica sem nenhum agente além do Claude.
+
+**Outra máquina.** Um terminal de uma máquina ligada ao herdr-core chega como
+`mac/t3`. O Claude de lá fica de fora, porque a API de lá já o publica; os outros
+agentes entram.
 
 **Por que isto existe.** Sem o herdr, o painel só enxerga o que o próprio
 Claude Code publica — zero sessões nossas significa tela vazia, mesmo com um
@@ -404,9 +411,10 @@ codex ou gemini trabalhando ao lado. Com o herdr, esses agentes aparecem como
 nosso — ver a tabela de `labels[]` acima).
 
 **Casamento por `pane_id`.** Quando uma sessão nossa e um agente do herdr
-compartilham o mesmo pane, o herdr **ganha** o estado: ele lê a tela e não
+compartilham o mesmo pane, o herdr **ganha** o estado: ele não
 depende de hook nenhum, o que resolve casos em que os hooks do Claude Code não
-disparam (Esc, queda do processo). A chave (`herdr_pane_id`) chega por dois
+disparam (Esc, queda do processo). A chave (`herdr_pane_id`, de
+`HC_TERMINAL_ID`) chega por dois
 canais — o hook (`claude_hook.cjs`, todo evento de ciclo de vida) e a
 statusline (`statusline.cjs`, a cada heartbeat) — porque o segundo é bem mais
 frequente e faz uma sessão parada parear mais cedo. Os dois escrevem a mesma
@@ -425,18 +433,19 @@ vez por episódio, não a cada `/status` — e fica disponível em `GET /health`
 (ver abaixo), porque o `print()` de log não escreve nada quando a API roda
 destacada sob `pythonw.exe` (`sys.stdout is None`).
 
-**Ausência é normal.** Sem o binário do herdr instalado, `herdr.start()` não
+**Ausência é normal.** Sem o binário do herdr-core instalado, `herdr.start()` não
 faz nada e não reclama: a API funciona exatamente como antes, com
 `herdr_online: false` e nenhum órfão em `labels[]`.
 
 ### Os dois motores de estado
 
 Duas fontes disputam o campo `state` de cada sessão. O **herdr** é a
-principal: lê a tela renderizada, então não depende de hook nenhum — é ele
+principal: cada agente fala direto com ele, sem hook nenhum — é ele
 que resolve os dois furos estruturais da dedução por hooks ("desbloqueou" e
 "interrompido" não têm hook). A **dedução por hooks** (`corrigir_estado_se_couber`
-em `claude_metrics_api.py`) é a reserva: assume sozinha quando o herdr some ou
-nunca esteve instalado, e continuar exercitada é o que evita que ela apodreça
+em `claude_metrics_api.py`) é a reserva: vale para a sessão que o herdr não vê (a
+do app de desktop, por exemplo) e assume sozinha quando o herdr some ou nunca
+esteve instalado, e continuar exercitada é o que evita que ela apodreça
 em silêncio até o dia em que se precisa dela de novo. `server/motor.py`
 escolhe entre as duas com histerese de 3 avaliações seguidas, para não
 tremular numa piscada de 2s do herdr — e cai sozinho para o motor de hooks se
@@ -572,7 +581,7 @@ desfecho (`falhou`/`expirado`) a quem espera.
 {
   "ok": true, "ttl": 900, "port": 8787,
   "herdr": {
-    "binario": "C:\\Users\\voce\\AppData\\Local\\Programs\\Herdr\\bin\\herdr.exe",
+    "binario": "C:\\Users\\voce\\AppData\\Local\\Programs\\herdr-core\\herdr-core.exe",
     "online": true,
     "retrato_idade_s": 1.8
   },

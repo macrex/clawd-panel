@@ -1,6 +1,6 @@
 #include "grupos.h"
 #include <algorithm>
-#include <climits>
+#include <tuple>
 
 namespace grupos {
 
@@ -137,19 +137,14 @@ std::vector<int> ordemDaFila(const std::vector<Agent> &agents) {
     return ordem;
 }
 
-Palco dividirPalco(const std::vector<Agent> &agents) {
-    Palco p;
-    for (int i : ordemDaFila(agents)) {
-        const int d = degrauNaFila(agents[i]);
-        (d == 0 || d == 2 ? p.ativos : p.parados).push_back(i);
-    }
-    const auto chave = [&](int i) {
-        const int ha = agents[i].stateAgeS;
-        return std::make_pair(degrauNaFila(agents[i]), ha < 0 ? INT_MAX : ha);
-    };
-    std::stable_sort(p.parados.begin(), p.parados.end(),
-                     [&](int x, int y) { return chave(x) < chave(y); });
-    return p;
+std::vector<int> agentesEmCena(const std::vector<Agent> &agents, int vagas) {
+    std::vector<int> v = ordemDaFila(agents);
+    if ((int)v.size() > vagas) v.resize(vagas - 1);
+    std::sort(v.begin(), v.end(), [&](int x, int y) {
+        const Agent &a = agents[x], &b = agents[y];
+        return std::tie(a.origem, a.id, x) < std::tie(b.origem, b.id, y);
+    });
+    return v;
 }
 
 bool acabouAgora(const Agent &a) {

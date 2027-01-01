@@ -649,5 +649,30 @@ class TesteAcentos(unittest.TestCase):
                                                teclas=self.enviar), rotulo)
 
 
+class TestePermissaoDeJaneiro(unittest.TestCase):
+    """O pedido de permissao do Claude Code visto em 01/01/2027: o rodape deixou
+    de dizer `enter to select`, e a moldura do comando virou tracejada."""
+
+    TELA = "\n".join([
+        "\u2500" * 200, " Bash command", " Apaga a pasta de ensaio", "",
+        "\u254c" * 200, " \u2502 rm -rf demo", "\u254c" * 200, "",
+        " \u2502 Dangerous rm operation on 'demo'",
+        " \u26a0 Claude Code will automatically block this request in 0:59", "", "",
+        " Do you want to proceed?", " \u276f 1. Yes", "   2. No", "",
+        " tab to amend \u00b7 ctrl+x r to report unwanted prompt \u00b7 esc to cancel",
+        "\u2500" * 200])
+
+    def test_le_a_pergunta_e_as_opcoes(self):
+        form = bloqueio.parse_form(self.TELA)
+        self.assertEqual(form["pergunta"], "Do you want to proceed?")
+        self.assertEqual([o["rotulo"] for o in form["opcoes"]], ["Yes", "No"])
+        self.assertEqual(form["cursor"], 0)
+
+    def test_a_moldura_tracejada_nao_vira_texto(self):
+        # Sem formulario o painel mostra a cauda da tela: 200 tracinhos tomaram
+        # as tres linhas da pergunta.
+        self.assertNotIn("\u254c", bloqueio.cauda(self.TELA))
+
+
 if __name__ == "__main__":
     unittest.main()

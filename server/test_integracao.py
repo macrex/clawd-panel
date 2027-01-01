@@ -38,11 +38,10 @@ def sessao(sid, pane_id=None, estado=api.WORKING, repo="proj", ts=None):
     return sid, rec
 
 
-def dele(pane, estado, agente="claude", repo="x", seq=None):
+def dele(pane, estado, agente="claude", repo="x", state_ts=None):
     """Um agente como o herdr o devolve, já passado por `parse_agentes`."""
     return {"pane_id": pane, "state": estado, "agent": agente,
-            "cwd": "/tmp/" + repo, "repo": repo, "focused": False, "name": "",
-            "seq": seq}
+            "cwd": "/tmp/" + repo, "repo": repo, "state_ts": state_ts}
 
 
 class TesteIntegracaoStatus(unittest.TestCase):
@@ -95,23 +94,18 @@ class TesteIntegracaoStatus(unittest.TestCase):
         self.assertNotEqual(orfao["state"], "done")
         self.assertTrue(orfao["done"])
 
-    def test_orfao_ganha_state_age_depois_de_uma_transicao(self):
-        # O tempo de turno dos agentes que nao sao nossos: o herdr nao tem
-        # relogio, entao o carimbo vem da transicao que o sensor observou.
+    def test_orfao_ganha_a_idade_que_o_herdr_diz(self):
         self.povoar(sessao("s1", pane_id=None, repo="nosso"))
-        herdr._aplicar([dele("w9:p9", "idle", agente="codex", seq=10)])
-        herdr._aplicar([dele("w9:p9", "working", agente="codex", seq=11)])
+        herdr._aplicar([dele("t7", "working", agente="codex",
+                             state_ts=time.time() - 90)])
 
         orfao = next(a for a in api.build_status()["labels"]
                      if a["agent"] == "codex")
-        self.assertIsInstance(orfao["state_age"], int)
-        self.assertLess(orfao["state_age"], 5)      # acabou de virar
+        self.assertAlmostEqual(orfao["state_age"], 90, delta=2)
 
-    def test_orfao_sem_transicao_observada_nao_afirma_idade(self):
-        # Visto pela primeira vez ja trabalhando: nao ha como saber desde
-        # quando, e um numero pequeno seria mentira com cara de verdade.
+    def test_orfao_sem_carimbo_nao_afirma_idade(self):
         self.povoar(sessao("s1", pane_id=None, repo="nosso"))
-        herdr._aplicar([dele("w9:p9", "working", agente="codex", seq=10)])
+        herdr._aplicar([dele("t7", "working", agente="codex")])
 
         orfao = next(a for a in api.build_status()["labels"]
                      if a["agent"] == "codex")
@@ -456,24 +450,16 @@ class TestePlanos(unittest.TestCase):
         # so "Codex", com o modelo certo no campo ao lado.
         self.assertIn("GPT-5.6 Terra", orfao["line"])
 
-    def test_pi_le_modelo_e_contexto_da_sessao_e_nao_da_tela(self):
-        # O rodape que o Pi desenha nao traz o `context N% used`: a barra dele
-        # ficava vazia. Os dois numeros vem do arquivo da sessao, pelo id que o
-        # herdr informa, e a tela nem e lida.
-        a = dele("w9:p9", "idle", agente="pi", repo="sigad")
-        a["agent_session"] = "01a0"
-        herdr._aplicar([a])
-        with mock.patch.object(api.modelos, "rodape_pi",
-                               return_value={"model": "Deepseek Flash",
-                                             "context_pct": 3}) as sonda, \
-             mock.patch.object(api.herdr, "ler_pane") as ler:
+    def test_pi_le_modelo_esforco_e_contexto_do_rodape_dele(self):
+        # O herdr-core nao informa a sessao do Pi; o rodape dele diz os tres.
+        herdr._aplicar([dele("t7c", "working", agente="pi", repo="chamados")])
+        tela = "DeepSeek V4.1 Flash \u26a1high \u2502 chamados \u2502 \u2588\u2591\u2591 10% \u2502 50k"
+        with mock.patch.object(api.herdr, "ler_pane", return_value=tela):
             s = api.build_status()
-        sonda.assert_called_once_with("01a0")
-        ler.assert_not_called()
         orfao = next(a for a in s["labels"] if a["agent"] == "pi")
-        self.assertEqual(orfao["model"], "Deepseek Flash")
-        self.assertEqual(orfao["context_pct"], 3)
-        self.assertIn("3%", orfao["line"])
+        self.assertEqual((orfao["model"], orfao["effort"], orfao["context_pct"]),
+                         ("DeepSeek V4.1 Flash", "High", 10))
+        self.assertIn("10%", orfao["line"])
 
     def test_orfao_ganha_o_contexto_do_rodape_da_tela(self):
         """O contexto de quem nao e o Claude Code so existe na TELA dele.
@@ -732,10 +718,12 @@ class TesteMotor(unittest.TestCase):
 
     def setUp(self):
         motor.reset()
+        herdr._retrato = {"online": False, "agents": [], "ts": 0.0}
         self._sessoes = dict(api._sessions)
 
     def tearDown(self):
         motor.reset()
+        herdr._retrato = {"online": False, "agents": [], "ts": 0.0}
         api._sessions.clear()
         api._sessions.update(self._sessoes)
 
@@ -759,7 +747,20 @@ class TesteMotor(unittest.TestCase):
         self._sobe(motor.HERDR)
         rec = {"state": api.WORKING, "state_ts": 100.0, "api_ms_ts": 100.0,
                "data": {"transcript_path": self.transcript_interrompido()}}
+        rec["herdr_pane_id"] = "t7"
+        herdr._aplicar([dele("t7", "working")])
         self.assertIsNone(api.corrigir_estado_se_couber(rec, 1e9))
+
+    def test_sessao_fora_do_herdr_segue_deduzida(self):
+        # O app de desktop, ou um terminal de fora: o herdr no ar nao sabe dela,
+        # e sem a deducao ela ficaria presa no ultimo hook.
+        self._sobe(motor.HERDR)
+        rec = {"state": api.WORKING, "state_ts": 100.0, "api_ms_ts": 100.0,
+               "data": {"transcript_path": self.transcript_interrompido()}}
+        self.assertEqual(api.corrigir_estado_se_couber(dict(rec), 1e9), "interrompido")
+        herdr._aplicar([dele("t7", "working")])
+        rec["herdr_pane_id"] = "t8"                # pane que o herdr nao lista
+        self.assertEqual(api.corrigir_estado_se_couber(rec, 1e9), "interrompido")
 
     def test_com_motor_hooks_deduz_como_sempre(self):
         self._sobe(motor.HOOKS)

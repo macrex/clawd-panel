@@ -113,8 +113,8 @@ bool limiteEstourado(const Status &s);
 bool tickNome(uint32_t nowMs);
 
 // O QUADRO DE ANIMACAO: repinta so o que anima — o canto do cabecalho (o nome
-// digitando ou o bicho), a turma e, onde ha a lista de sessoes, a luz dos cartoes
-// acesos — pelos MESMOS moldes do desenho completo, e envia so a faixa que os
+// digitando ou o bicho), a turma e, onde ha a lista de sessoes, os agentes que
+// rodam — pelos MESMOS moldes do desenho completo, e envia so a faixa que os
 // contem (ver display::flushPrefix). O que entra no quadro vem de
 // `quadroDeAnimacao` (lib/gesture/acao.h).
 //
@@ -123,8 +123,8 @@ bool tickNome(uint32_t nowMs);
 // canto e o nome e a turma tem o bicho no centro (a tela nova).
 // DEITADO o nome mora no cabecalho e a turma no rodape, e o envio e de colunas
 // ate o que acabar mais a direita: ~194 so com o nome, ~290 com a turma, contra
-// as 480 (~48 ms) de um redesenho completo. A luz estica o envio ate o fim dos
-// cartoes acesos: com um rodando, nada deitado e 284 linhas em pe.
+// as 480 (~48 ms) de um redesenho completo. Quem roda estica o envio ate o lote
+// dele: a rua toda deitado, no pior caso.
 void redrawAnimacao(const Status &s, int staleSeconds, const QuadroAnimacao &q);
 
 // Um quadro do bicho da tela de RESET, sem repintar o resto dela.
@@ -147,9 +147,9 @@ void drawMessage(const char *title, const char *detail);
 // Indice do item do menu de repos sob (x, y), ou -1 fora dele.
 int agentIndexAt(const Status &s, int x, int y);
 
-// Qual cartao da lista da PRIMEIRA tela em pe esta em (x,y). -1 fora dela.
+// Qual agente da lista da PRIMEIRA tela em pe esta em (x,y). -1 fora dela.
 //
-// A geometria mora em lib/layout (`geometriaDoPalco`, com teste nativo); o indice
+// A geometria mora em lib/layout (`ruasDosAgentes`, com teste nativo); o indice
 // devolvido e o de `s.agents`, e o que virou "+N" nao tem alvo.
 int cartaoSessaoRetratoAt(const Status &s, int x, int y);
 

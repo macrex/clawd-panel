@@ -44,8 +44,8 @@ OPCAO_RE = re.compile(r"^[\s│|]*([❯›>])?\s*(\d{1,2})\.\s+(\S.*?)\s*$")
 # O rodape que prova que a tela e um SELETOR NAVEGAVEL, e nao uma lista
 # numerada qualquer que o agente imprimiu. Sem ele o painel mostra o texto e
 # nenhum botao: melhor ficar sem botao do que mandar Enter numa tela que nao
-# esperava Enter.
-RODAPE_RE = re.compile(r"enter to (select|confirm)", re.I)
+# esperava Enter. `tab to amend` e o do pedido de permissao do Claude Code.
+RODAPE_RE = re.compile(r"enter to (select|confirm)|tab to amend", re.I)
 
 # A marca vale LOGO ABAIXO DA LISTA, e nao perto do fim da tela.
 #
@@ -62,7 +62,7 @@ RODAPE_RE = re.compile(r"enter to (select|confirm)", re.I)
 # validaria o formulario.
 RODAPE_APOS = 10
 
-REGUA_RE = re.compile(r"^\s*[─━═_-]{10,}\s*$")
+REGUA_RE = re.compile(r"^\s*[─━═╌_-]{10,}\s*$")
 
 # Opcoes que abrem um campo de texto em vez de decidir na hora. O painel precisa
 # saber: escolher uma dessas nao resolve o bloqueio, so troca de pergunta.
@@ -75,7 +75,7 @@ TEXTO_RE = re.compile(
 
 # Cromo do terminal que nao e conteudo: reguas, spinners, dicas de tecla.
 CROMO_RE = re.compile(
-    r"^[\s─━═_—│|◔◑◕●\s]+$"
+    r"^[\s─━═╌_—│|◔◑◕●\s]+$"
     r"|(?i:esc to cancel)"
     r"|type to queue"
     r"|^\s*[◔◑◕●]\s+(Shell|Bash)"

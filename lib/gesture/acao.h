@@ -177,7 +177,7 @@ struct CenaAnimacao {
     bool reset        = false;   // a danca do reset no ar
     bool avancouFaixa = false;   // a turma (e o bicho do canto) deu um passo
     bool avancouNome  = false;   // o nome digitando deu um passo
-    bool palcoNaTela  = false;   // sem a fila nem a pergunta no lugar dele
+    bool palcoNaTela  = false;   // a area dos agentes, sem a fila nem a pergunta
 };
 
 struct QuadroAnimacao {
@@ -187,7 +187,7 @@ struct QuadroAnimacao {
     // sem ele, o canto e o bicho) e a turma entra.
     bool nome  = false;
     bool turma = false;
-    bool palco = false;     // os cartoes acesos entram, e a luz deles anda
+    bool palco = false;     // os agentes que rodam entram, e a luz deles anda
 };
 
 QuadroAnimacao quadroDeAnimacao(const CenaAnimacao &c);

@@ -8,6 +8,7 @@ import os
 import shutil
 import subprocess
 import unittest
+from unittest import mock
 
 HOOK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "claude_hook.cjs")
 SEM_REDE = ("require('http').request = () => ({ setTimeout() {}, on() {}, "
@@ -24,6 +25,13 @@ class TesteHook(unittest.TestCase):
                            capture_output=True, encoding="utf-8", timeout=20)
         self.assertEqual(r.returncode, 0, r.stderr)
         return json.loads(r.stdout) if r.stdout else None
+
+    def test_manda_o_terminal_do_herdr_core(self):
+        # E a chave que casa a sessao com o agente do herdr: sem ela o mesmo
+        # Claude apareceria duas vezes no painel.
+        with mock.patch.dict(os.environ, {"HC_TERMINAL_ID": "t7"}):
+            self.assertEqual(self.enviado(hook_event_name="SessionStart",
+                                          source="startup")["herdr_pane_id"], "t7")
 
     def test_sessao_nova_nasce_ociosa(self):
         for origem in ("startup", "resume", "clear"):

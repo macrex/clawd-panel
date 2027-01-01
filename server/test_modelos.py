@@ -733,173 +733,34 @@ class TestModeloAntigravity(_ComRaiz):
                          "Gemini 3.7 Flash")
 
 
-class TestRodapePi(_ComRaiz):
-    ID = "01a0cbe0-2752-75ef-90fe-054ed0537b78"
+class TestRodapePi(unittest.TestCase):
+    # Copiado da tela de um Pi de verdade, com os icones da Nerd Font.
+    TELA = ("resposta com 99% no meio\n" + "\u2500" * 40 + "\n\uf054\n" + "\u2500" * 40 +
+            "\n\ue0b6 \U000f06a9 DeepSeek V4.1 Flash \u26a1high \ue0b0 \uf07b chamados "
+            "\ue0b0 \ue725 main \ue0b0 \U000f035b \u2588\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591 10% "
+            "\u2502 \uf063 50k \uf062 55k \u2502 \uf155 0.103 \ue0b4")
 
-    def _sessao(self, sessao, *linhas, pasta="--D--workspace_cd-sigad--"):
-        """Um `.jsonl` do Pi, no formato e no nome que ele grava de verdade."""
-        d = os.path.join(self.raiz, "sessions", pasta)
-        os.makedirs(d, exist_ok=True)
-        f = os.path.join(d, f"2026-09-23T01-27-40-116Z_{sessao}.jsonl")
-        with open(f, "w", encoding="utf-8", newline="") as fh:
-            fh.write("\n".join(l if isinstance(l, str) else json.dumps(l)
-                               for l in linhas))
-        return f
+    def test_le_modelo_esforco_e_contexto(self):
+        self.assertEqual(modelos.rodape_pi(self.TELA),
+                         {"model": "DeepSeek V4.1 Flash", "effort": "high",
+                          "context_pct": 10})
 
-    def _json(self, nome, conteudo):
-        with open(os.path.join(self.raiz, nome), "w", encoding="utf-8") as fh:
-            fh.write(conteudo if isinstance(conteudo, str)
-                     else json.dumps(conteudo))
+    def test_aviso_de_extensao_embaixo_nao_atrapalha(self):
+        self.assertEqual(modelos.rodape_pi(self.TELA + "\n(ctrl+b: fundo)")["context_pct"], 10)
 
-    def _janela(self, modelo="deepseek-flash", janela=1_000_000,
-                provedor="deepseek"):
-        """O catalogo que o Pi baixa (models-store.json), com uma janela."""
-        self._json("models-store.json", {provedor: {"models": [
-            {"id": modelo, "contextWindow": janela}]}})
+    def test_sem_raciocinio_e_sem_icones(self):
+        tela = "Qwen3.6 Coding \u2502 sigad \u2502 main \u2502 \u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588 100% \u2502 50k 5k"
+        self.assertEqual(modelos.rodape_pi(tela),
+                         {"model": "Qwen3.6 Coding", "effort": None, "context_pct": 100})
 
-    def rodape(self, *sessao):
-        return modelos.rodape_pi(sessao[0] if sessao else self.ID,
-                                 raiz=self.raiz)
+    def test_sessao_nova_ainda_sem_contexto(self):
+        tela = "Claude Opus 5.6 \u26a1high \u2502 x \u2502 " + "\u00b7" * 10 + " \u2502 0 0"
+        self.assertEqual(modelos.rodape_pi(tela),
+                         {"model": "Opus 5.6", "effort": "high", "context_pct": None})
 
-    @staticmethod
-    def troca(modelo):
-        return {"type": "model_change", "provider": "deepseek",
-                "modelId": modelo}
-
-    @staticmethod
-    def resposta(modelo, tokens=0, parou="stop"):
-        return {"type": "message",
-                "message": {"role": "assistant", "provider": "deepseek",
-                            "model": modelo, "stopReason": parou,
-                            "usage": {"input": 2963, "output": 835,
-                                      "cacheRead": 27264, "cacheWrite": 0,
-                                      "totalTokens": tokens}}}
-
-    # ---- o modelo ----
-
-    def test_acha_o_modelo_pelo_id_da_sessao(self):
-        self._sessao(self.ID, {"type": "session", "cwd": r"D:\x"},
-                     self.troca("deepseek-flash"),
-                     self.resposta("deepseek-flash"))
-        # Outra sessao na MESMA pasta, com outro modelo: o id e que decide.
-        self._sessao("outra", self.troca("qwen3.6-coding"))
-        self.assertEqual(self.rodape()["model"], "Deepseek Flash")
-
-    def test_o_que_vier_por_ultimo_vale(self):
-        # `/model` sem mensagem depois: a troca e o modelo selecionado.
-        self._sessao(self.ID, self.troca("deepseek-flash"),
-                     self.resposta("deepseek-flash"),
-                     self.troca("qwen3.6-coding"))
-        self.assertEqual(self.rodape()["model"], "Qwen3.6 Coding")
-
-    def test_a_resposta_mais_nova_tambem_vale(self):
-        self._sessao(self.ID, self.troca("deepseek-flash"),
-                     self.resposta("deepseek-pro"))
-        self.assertEqual(self.rodape()["model"], "Deepseek Pro")
-
-    def test_acha_o_modelo_pelo_caminho_da_sessao(self):
-        # O herdr passou a mandar `kind: "path"` para o Pi: o caminho inteiro
-        # do `.jsonl`, e nao o id. O id sai do nome do arquivo.
-        f = self._sessao(self.ID, self.troca("deepseek-flash"))
-        self._sessao("outra", self.troca("qwen3.6-coding"))
-        self.assertEqual(self.rodape(f)["model"], "Deepseek Flash")
-        # Caminho de fora da raiz nao e lido: so o id dele vale, e sem
-        # arquivo com esse id a resposta e a de sessao sem arquivo.
-        self.assertIsNone(self.rodape(r"C:\outro\2026_x.jsonl")["model"])
-
-    def test_id_ausente_ou_com_curinga_e_vazio(self):
-        # O id vai para dentro de um glob: `*` casaria qualquer sessao.
-        self._sessao(self.ID, self.troca("deepseek-flash"))
-        for ruim in (None, "", "*", "?" * 36, "[0]*", "../x", 5):
-            self.assertEqual(self.rodape(ruim), {}, repr(ruim))
-
-    def test_sessao_sem_arquivo_e_sem_settings_nao_sabe_nada(self):
-        self.assertEqual(self.rodape(), {"model": None, "context_pct": None})
-
-    def test_sessao_nova_sem_resposta_usa_o_padrao_do_settings(self):
-        # O Pi so cria o `.jsonl` na primeira resposta; ate la o modelo da
-        # sessao e o `defaultModel`, que todo `/model` regrava.
-        self._json("settings.json", {"defaultProvider": "deepseek",
-                                     "defaultModel": "deepseek-flash"})
-        self.assertEqual(self.rodape(),
-                         {"model": "Deepseek Flash", "context_pct": None})
-
-    def test_o_arquivo_da_sessao_ganha_do_settings(self):
-        self._json("settings.json", {"defaultModel": "qwen3.6-coding"})
-        self._sessao(self.ID, self.troca("deepseek-flash"))
-        self.assertEqual(self.rodape()["model"], "Deepseek Flash")
-
-    def test_settings_podre_nao_levanta(self):
-        for cru in ("nao e json", "[]", '{"defaultModel": 7}'):
-            self._json("settings.json", cru)
-            self.assertIsNone(self.rodape()["model"], repr(cru))
-
-    def test_linhas_podres_nao_levantam(self):
-        self._sessao(self.ID, self.troca("deepseek-flash"), "nao e json", "[]",
-                     {"type": "message", "message": ["x"]},
-                     {"type": "message", "message": {"role": "user",
-                                                     "model": "x"}},
-                     {"type": "message", "message": {"role": "assistant",
-                                                     "usage": [1, 2]}},
-                     {"type": "model_change", "modelId": 7})
-        self.assertEqual(self.rodape()["model"], "Deepseek Flash")
-
-    # ---- o contexto ----
-
-    def test_contexto_e_o_uso_da_ultima_resposta_sobre_a_janela(self):
-        # A conta do proprio Pi (getContextUsage): 31062 de 1M e 3%, o numero
-        # que o rodape dele mostrava na mesma hora.
-        self._janela()
-        self._sessao(self.ID, self.resposta("deepseek-flash", 5000),
-                     self.resposta("deepseek-flash", 31062))
-        self.assertEqual(self.rodape()["context_pct"], 3)
-
-    def test_sem_total_soma_as_quatro_parcelas(self):
-        # `calculateContextTokens`: totalTokens, ou a soma quando ele falta.
-        self._janela(janela=100_000)
-        self._sessao(self.ID, self.resposta("deepseek-flash", 0))
-        self.assertEqual(self.rodape()["context_pct"], 31)   # 31062 / 100k
-
-    def test_resposta_abortada_ou_com_erro_nao_mede(self):
-        self._janela(janela=100_000)
-        self._sessao(self.ID, self.resposta("deepseek-flash", 10_000),
-                     self.resposta("deepseek-flash", 90_000, parou="aborted"),
-                     self.resposta("deepseek-flash", 80_000, parou="error"))
-        self.assertEqual(self.rodape()["context_pct"], 10)
-
-    def test_depois_de_compactar_o_uso_velho_nao_vale(self):
-        # O uso da resposta de antes mede o contexto de ANTES da compactacao.
-        self._janela(janela=100_000)
-        self._sessao(self.ID, self.resposta("deepseek-flash", 90_000),
-                     {"type": "compaction"})
-        self.assertIsNone(self.rodape()["context_pct"])
-        self._sessao(self.ID, self.resposta("deepseek-flash", 90_000),
-                     {"type": "compaction"},
-                     self.resposta("deepseek-flash", 12_000))
-        self.assertEqual(self.rodape()["context_pct"], 12)
-
-    def test_janela_de_provedor_proprio_vem_do_models_json(self):
-        # Modelo local (llama.cpp, Ollama): a janela esta no models.json que a
-        # pessoa escreveu, e nao no catalogo baixado.
-        self._json("models.json", {"providers": {"llamacpp": {"models": [
-            {"id": "qwen3.6-coding-mtp", "contextWindow": 65536}]}}})
-        r = self.resposta("qwen3.6-coding-mtp", 32768)
-        r["message"]["provider"] = "llamacpp"
-        self._sessao(self.ID, r)
-        self.assertEqual(self.rodape()["context_pct"], 50)
-
-    def test_sem_janela_conhecida_nao_ha_contexto(self):
-        self._sessao(self.ID, self.resposta("deepseek-flash", 31062))
-        self.assertIsNone(self.rodape()["context_pct"])
-        for cru in ("nao e json", "[]", '{"deepseek": {"models": [{"id": '
-                    '"deepseek-flash", "contextWindow": "1M"}]}}'):
-            self._json("models-store.json", cru)
-            self.assertIsNone(self.rodape()["context_pct"], repr(cru))
-
-    def test_contexto_passado_de_cem_fica_em_cem(self):
-        self._janela(janela=1000)
-        self._sessao(self.ID, self.resposta("deepseek-flash", 5000))
-        self.assertEqual(self.rodape()["context_pct"], 100)
+    def test_sem_rodape_nao_inventa(self):
+        for tela in ("", None, "so conversa, 40% pronto", "\u2588\u2588 barra de progresso"):
+            self.assertEqual(modelos.rodape_pi(tela), {}, repr(tela))
 
 
 class TestBlobCitaPasta(unittest.TestCase):

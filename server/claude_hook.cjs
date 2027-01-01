@@ -67,7 +67,7 @@ const body = JSON.stringify({
   // pane que gerencia, e este hook roda dentro do pane — entao a chave de
   // casamento entre os dois sistemas chega de graca. Vazio quando o Claude Code
   // foi aberto fora do herdr, e ai a sessao simplesmente nao tem par.
-  herdr_pane_id: process.env.HERDR_PANE_ID || null,
+  herdr_pane_id: process.env.HC_TERMINAL_ID || null,
   // Informativo apenas. Medido na prática: este PID às vezes aponta para um
   // processo filho transitório, então NUNCA é usado sozinho para remover uma
   // sessão — ver comentário em claude_metrics_api.py.

@@ -3,16 +3,16 @@
 
 POR QUE ISTO EXISTE
 Um agente do Codex, do Antigravity ou do Pi chega ao painel pelo herdr, que ve
-a tela e sabe QUAL ferramenta e — mas nao qual modelo. O card desenhava "-". As
-tres CLIs gravam o modelo em disco a cada turno; este modulo vai buscar.
+a tela e sabe QUAL ferramenta e — mas nao qual modelo. O card desenhava "-".
+Codex e Antigravity gravam o modelo em disco a cada turno, e o Pi o escreve no
+rodape do terminal (ver `rodape_pi`); este modulo vai buscar.
 
 COMO ELE CASA UM PANE COM UM ARQUIVO
-O Pi casa EXATO: o herdr entrega o id da sessao dele, e o id esta no nome do
-arquivo (ver `rodape_pi`). Codex e Antigravity casam pelo `cwd` do pane mais a
-recencia do arquivo. E heuristico e assumido como
+Codex e Antigravity casam pelo `cwd` do pane mais a recencia do arquivo. E
+heuristico e assumido como
 tal: dois Codex no MESMO diretorio desempatam por mtime, e a tela pode trocar
 de modelo por alguns segundos. Um hook dentro de cada CLI daria pareamento
-exato pelo HERDR_PANE_ID; foi descartado pelo custo de manter duas pecas
+exato pelo HC_TERMINAL_ID; foi descartado pelo custo de manter duas pecas
 instaladas fora do repo, que o proprio herdr sobrescreve quando reinstala a
 integracao dele.
 
@@ -91,7 +91,6 @@ def bonito(model_id):
 
 RAIZ_CODEX = os.path.expanduser("~/.codex")
 RAIZ_GEMINI = os.path.expanduser("~/.gemini")
-RAIZ_PI = os.path.expanduser("~/.pi/agent")
 
 # Quantos arquivos de sessao olhar, do mais novo para o mais velho. O Codex
 # guarda meses de historico; varrer tudo a cada consulta seria caro e inutil —
@@ -315,134 +314,6 @@ def modelo_codex(cwd, raiz=None):
     return None
 
 
-def _ler_json(caminho):
-    """O JSON de um arquivo, ou None — sumido, podre ou de tipo errado."""
-    try:
-        with open(caminho, encoding="utf-8") as fh:
-            return json.load(fh)
-    except (OSError, ValueError):
-        return None
-
-
-def _janela_pi(base, provedor, modelo):
-    """A janela de contexto (em tokens) do modelo, ou None quando nao se sabe.
-
-    Duas fontes, as mesmas do Pi: o catalogo que ele baixa dos provedores
-    (`models-store.json`, provedor -> {"models": [...]}) e o `models.json` que a
-    pessoa escreve para provedores proprios, como llama.cpp e Ollama
-    (`{"providers": provedor -> {"models": [...]}}`).
-    """
-    loja = _dict(_ler_json(os.path.join(base, "models-store.json")))
-    proprios = _dict(_dict(_ler_json(os.path.join(base, "models.json")))
-                     .get("providers"))
-    for catalogo in (loja, proprios):
-        for m in _dict(catalogo.get(provedor)).get("models") or []:
-            if not isinstance(m, dict) or m.get("id") != modelo:
-                continue
-            janela = m.get("contextWindow")
-            if isinstance(janela, int) and not isinstance(janela, bool) \
-                    and janela > 0:
-                return janela
-    return None
-
-
-def _tokens_pi(uso):
-    """Os tokens em contexto segundo uma resposta: `calculateContextTokens` do
-    Pi, o total, ou a soma das quatro parcelas quando ele falta."""
-    def n(campo):
-        v = uso.get(campo)
-        return v if isinstance(v, (int, float)) and not isinstance(v, bool) \
-            else 0
-    return n("totalTokens") or (n("input") + n("output") + n("cacheRead")
-                                + n("cacheWrite"))
-
-
-def rodape_pi(sessao, raiz=None):
-    """O modelo e o contexto da sessao do Pi com este id: `{"model",
-    "context_pct"}`, cada um None quando nao da para saber; `{}` com id invalido.
-
-    E o "rodape" do Pi, no formato de `rodape_da_tela`. O rodape que ele DESENHA
-    no terminal nao serve: tema e extensoes mudam o formato, e ele nao escreve o
-    `context N% used` que o leitor de tela procura — por isso a barra de
-    contexto do Pi ficava vazia no painel. Os dois numeros saem do arquivo da
-    sessao, que tem formato proprio.
-
-    Casamento EXATO, ao contrario do Codex: o herdr entrega o id da sessao
-    (`agent_session`), e o Pi grava `sessions/<cwd>/<instante>_<id>.jsonl`. O
-    id entra num glob, entao so passa se for letra, numero, `_` ou hifen — um
-    `*` casaria a sessao de qualquer um.
-
-    O herdr hoje manda o CAMINHO do `.jsonl` (`kind: "path"`), e nao o id. O id
-    sai do nome do arquivo e segue pelo mesmo glob, que mantem a leitura presa a
-    `sessions/` da raiz — o caminho em si nunca e aberto.
-    """
-    if isinstance(sessao, str) and sessao.endswith(".jsonl"):
-        sessao = os.path.basename(sessao)[:-len(".jsonl")].rpartition("_")[2]
-    if not isinstance(sessao, str) or not re.fullmatch(r"[\w-]+", sessao):
-        return {}
-    base = str(raiz or RAIZ_PI)
-    achados = glob.glob(os.path.join(base, "sessions", "*",
-                                     f"*_{sessao}.jsonl"))
-    if not achados:
-        # O Pi so cria o arquivo na PRIMEIRA resposta (`_persist` do
-        # session-manager dele). Ate la a sessao roda no `defaultModel`, que
-        # todo `/model` regrava em settings.json, e nao ha uso para medir.
-        # ponytail: e global, entao um `pi --model X` ou um `/model` em OUTRO
-        # Pi mostra o padrao errado ate a primeira resposta desta sessao.
-        padrao = _dict(_ler_json(os.path.join(base, "settings.json")))
-        return {"model": bonito(padrao.get("defaultModel")) or None,
-                "context_pct": None}
-    try:
-        with open(achados[0], "rb") as fh:
-            linhas = _cauda(fh)
-    except OSError:
-        return {}
-
-    # De tras para frente, e o primeiro de cada que aparecer vale. O MODELO:
-    # `model_change` sai no inicio e a cada `/model`, e toda resposta traz o
-    # modelo que a gerou. O CONTEXTO: o uso da ultima resposta que terminou
-    # (`getContextUsage` do Pi) — uma compactacao depois dela zera a conta,
-    # porque aquele uso media o contexto de antes.
-    modelo = None
-    medida = None          # (tokens, provedor, modelo) da resposta que mede
-    contexto_fechado = False
-    for l in reversed(linhas):
-        if modelo and (medida or contexto_fechado):
-            break
-        try:
-            d = json.loads(l)
-        except (ValueError, TypeError):
-            continue
-        if not isinstance(d, dict):
-            continue
-        tipo = d.get("type")
-        if tipo == "compaction":
-            contexto_fechado = contexto_fechado or medida is None
-        elif tipo == "model_change":
-            m = d.get("modelId")
-            if not modelo and isinstance(m, str) and m:
-                modelo = m
-        elif tipo == "message":
-            msg = _dict(d.get("message"))
-            if msg.get("role") != "assistant":
-                continue
-            m = msg.get("model")
-            if not modelo and isinstance(m, str) and m:
-                modelo = m
-            if medida is None and not contexto_fechado \
-                    and msg.get("stopReason") not in ("aborted", "error"):
-                tokens = _tokens_pi(_dict(msg.get("usage")))
-                if tokens > 0:
-                    medida = (tokens, msg.get("provider"), m)
-
-    pct = None
-    if medida:
-        janela = _janela_pi(base, medida[1], medida[2])
-        if janela:
-            pct = min(100, round(medida[0] * 100 / janela))
-    return {"model": bonito(modelo) or None, "context_pct": pct}
-
-
 # O identificador do modelo dentro do blob de `executor_metadata`. O blob e
 # binario e o formato interno nao e documentado; a expressao acha o nome sem
 # depender da serializacao em volta dele.
@@ -648,4 +519,27 @@ def rodape_da_tela(tela):
                 # A CLI escreve o que quiser; a tela do painel tem uma barra de
                 # 0 a 100 e nada mais.
                 "context_pct": min(100, max(0, pct))}
+    return {}
+
+
+# O rodape que o Pi desenha com a extensao `statusline.ts` desta pessoa:
+#
+#     \U000f06a9 DeepSeek V4.1 Flash ⚡high  chamados  main  █░░░░░░░░░ 10% │ 50k 55k
+#
+# O herdr-core nao informa qual e a sessao do Pi, entao nao ha arquivo para
+# abrir; a tela e do terminal certo por definicao. A barra (ou os dez pontos da
+# sessao que ainda nao mediu) e o que separa o rodape da conversa.
+RE_RODAPE_PI = re.compile(
+    r"(?P<modelo>\w[\w .:/()-]*\w)\s*(?:⚡(?P<esforco>\w+)|[^\w\s]).*?"
+    r"(?:[█░]+ (?P<pct>\d+)%|·{10})\s+│")
+
+
+def rodape_pi(tela):
+    """`{"model", "effort", "context_pct"}` do rodape do Pi; `{}` sem rodape."""
+    for linha in reversed((tela or "").splitlines()):
+        m = RE_RODAPE_PI.search(linha)
+        if m:
+            return {"model": m["modelo"].removeprefix("Claude "),
+                    "effort": m["esforco"],
+                    "context_pct": min(100, int(m["pct"])) if m["pct"] else None}
     return {}

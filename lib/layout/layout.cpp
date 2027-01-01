@@ -213,76 +213,21 @@ bool gradeCelula(const Grade &g, int i, int total, Alvo &out) {
     return true;
 }
 
-PalcoGeo geometriaDoPalco(int ativos, int parados, bool emPe) {
-    PalcoGeo g;
-    const int X = 14, VAO = 4, SEP = 6;     // SEP = entre o palco e a lista
-    const int n = ativos > PALCO_MAX ? PALCO_MAX : ativos;
-    int  vagas;                             // quantos cartoes a lista comporta
-    Alvo vaga;                              // a primeira delas
-    int  linhas;                            // por coluna
-
-    if (emPe) {
-        const int Y = 228, FIM = 456, W = 292, BAIXO = 26, LINHA = 24;
-        // Cartao alto enquanto a lista inteira couber embaixo. Com um so ele e
-        // alto sempre: quem corta e a lista, e a ultima vaga diz quantos sao.
-        const int  lista = parados ? SEP + (LINHA + VAO) * parados - VAO : 0;
-        const bool alto  = n <= 1 ||
-                           n * (PALCO_ALT + VAO) - VAO + lista <= FIM - Y;
-        const int  alt   = alto ? PALCO_ALT : BAIXO;
-        for (int i = 0; i < n; i++)
-            g.ativos.push_back({X, Y + i * (alt + VAO), W, alt});
-        if (!n) g.apagado = {X, Y, W, alt};
-        vaga  = {X, Y + (n ? n : 1) * (alt + VAO) - VAO + SEP, W, LINHA};
-        vagas = linhas = (FIM - vaga.y + VAO) / (LINHA + VAO);
-    } else {
-        // Deitado a lista tem ate duas colunas e o palco fica com o que sobra.
-        const int Y = 206, W = 452, COL = 124;
-        const int cols = !parados ? 0 : parados > 3 && n <= 1 ? 2 : 1;
-        const int larg = W - cols * (COL + SEP);
-        const Grade palco = {X, larg, Y, Y + PALCO_ALT, n > 3 ? VAO : SEP, 0,
-                             n > 3 ? 2 : n};
-        Alvo c;
-        for (int i = 0; i < n; i++)
-            if (gradeCelula(palco, i, n, c)) g.ativos.push_back(c);
-        if (!n) g.apagado = {X, Y, larg, PALCO_ALT};
-        // Numa coluna so, quatro cartoes mais baixos e quase colados.
-        const bool aperta = cols == 1 && parados > 3;
-        vaga   = {X + larg + SEP, Y, COL, aperta ? 13 : 16};
-        linhas = aperta ? 4 : 3;
-        vagas  = cols * linhas;
-    }
-
-    const int passo = vaga.h + (vaga.h < 16 ? 1 : VAO);
-    // Sobrou gente: a ultima vaga vira a contagem. Sobrou vaga: tambem, deitado —
-    // em pe a lista se conta de olho.
-    const int mostra = parados > vagas ? vagas - 1 : parados;
-    for (int i = 0; i < vagas && i <= mostra; i++) {
-        const Alvo v = {vaga.x + i / linhas * (vaga.w + SEP),
-                        vaga.y + i % linhas * passo, vaga.w, vaga.h};
-        if (i < mostra)                                g.parados.push_back(v);
-        else if (parados && (!emPe || parados > mostra)) g.rotulo = v;
+RuasGeo ruasDosAgentes(int n, bool emPe) {
+    RuasGeo g;
+    if (n > LOTES_MAX) n = LOTES_MAX;
+    const bool cheia = n > 4;
+    const int X = 14, Y = emPe ? 228 : 206, W = emPe ? 292 : 452;
+    // Com um ou dois agentes deitado o lote nao estica: o resto e rua vazia.
+    const int cols = emPe ? (n > 9 ? 4 : n > 6 ? 3 : 2) : n < 3 ? 3 : n;
+    const int alt  = !emPe ? 61 : cheia ? 72 : 110;
+    const int vao  = cheia ? 6 : 8;
+    g.esc = emPe && !cheia ? 2 : 1;
+    for (int i = 0; i < n; i++) {
+        const int c = i % cols, y = Y + i / cols * (alt + vao);
+        if (!c) g.ruas.push_back({X, y, W, alt});
+        const int x0 = c * W / cols, x1 = (c + 1) * W / cols;
+        g.lotes.push_back({X + x0, y, x1 - x0, alt});
     }
     return g;
-}
-
-int recuoDaBorda(int i, int n) {
-    static const int CANTO[] = {5, 3, 2, 1, 1};
-    const int d = i < n - 1 - i ? i : n - 1 - i;
-    return d < 5 ? CANTO[d] : 0;
-}
-
-// Cada lado leva o canto que vem antes dele: comeca na diagonal (o ponto 2, que
-// os dois lados dividem) e para um antes da diagonal seguinte.
-int perimetro(int w, int h) { return 2 * (w - 5 + h - 5); }
-
-void pontoDaBorda(int k, int w, int h, int &i, int &j) {
-    int lado = 0;
-    for (; k >= (lado % 2 ? h : w) - 5; lado++) k -= (lado % 2 ? h : w) - 5;
-    const int n = lado % 2 ? h : w, t = k + 2, fundo = recuoDaBorda(t, n);
-    switch (lado) {
-        case 0:  i = t;             j = fundo;         break;
-        case 1:  i = w - 1 - fundo; j = t;             break;
-        case 2:  i = w - 1 - t;     j = h - 1 - fundo; break;
-        default: i = fundo;         j = h - 1 - t;     break;
-    }
 }

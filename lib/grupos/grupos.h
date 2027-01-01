@@ -88,14 +88,12 @@ int degrauNaFila(const Agent &a);
 // de estado nao pode trocar de lugar entre polls.
 std::vector<int> ordemDaFila(const std::vector<Agent> &agents);
 
-// ---- O palco e a lista de parados ----
-// As sessoes em duas partes, em INDICES de `agents`: quem esta em cena (espera
-// voce, depois quem roda) e quem parou — o turno concluido que ninguem viu, e o
-// resto de quem parou agora para quem parou ha mais tempo.
-struct Palco {
-    std::vector<int> ativos, parados;
-};
-Palco dividirPalco(const std::vector<Agent> &agents);
+// ---- Os agentes em cena ----
+// Em INDICES de `agents`. A ordem e a do id, e nao a da API nem a do estado: o
+// agente que para ou volta a rodar fica onde estava, e e o bicho que muda. Com
+// mais de `vagas`, a ultima e da contagem ("+N"), e quem entra e o comeco da fila
+// de atencao — a que pede voce nunca e a que sobra.
+std::vector<int> agentesEmCena(const std::vector<Agent> &agents, int vagas);
 
 // Terminou ha menos de cinco minutos, ou ninguem viu ainda (`done`, que so o
 // herdr sabe). `hasApiMs` separa quem acabou um turno de quem so abriu.
