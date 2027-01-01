@@ -72,6 +72,21 @@ std::string formatTurno(int s) {
     return buf;
 }
 
+TurnoGrande turnoGrande(const std::string &turno, int larg) {
+    TurnoGrande g;
+    const size_t letra = turno.find_first_of("hm");
+    g.cabeca = turno.substr(0, letra == std::string::npos ? letra : letra + 1);
+    g.resto  = turno.substr(g.cabeca.size());
+    // 6 px por letra e por corpo, e a ultima coluna da ultima letra e vazia.
+    const auto mede = [&] {
+        return (int)(g.cabeca.size() * 12 + g.resto.size() * 6 * g.corpo) -
+               (g.corpo && !g.resto.empty() ? g.corpo : 2);
+    };
+    while (g.corpo && mede() > larg) g.corpo--;
+    g.larg = mede();
+    return g;
+}
+
 std::string modeloNoChip(const std::string &modelo, int cabe) {
     if (cabe < 3) return "";
     std::string m = modelo.substr(0, modelo.find(" ("));

@@ -54,6 +54,15 @@ std::string formatDuration(int seconds);
 // devolve vazio.
 std::string formatTurno(int seconds);
 
+// O mesmo texto em corpo 2, partido na letra ("23m" e "57"): a cabeca sai sempre grande,
+// e o resto no corpo que couber em `larg` pixels: 2, 1 ou 0, que e nao sair.
+struct TurnoGrande {
+    std::string cabeca, resto;
+    int         corpo = 2;       // o do resto
+    int         larg  = 0;       // o que os dois ocupam
+};
+TurnoGrande turnoGrande(const std::string &turno, int larg);
+
 // O turno extrapolado entre polls: o state_age do ultimo payload mais o tempo
 // que passou desde que ele chegou. `congelado` (dado stale) devolve o valor
 // cru — numero que anda sobre payload morto mentiria. -1 atravessa.

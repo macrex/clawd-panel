@@ -1,5 +1,6 @@
 #include "grupos.h"
 #include <algorithm>
+#include <functional>
 #include <tuple>
 
 namespace grupos {
@@ -140,9 +141,14 @@ std::vector<int> ordemDaFila(const std::vector<Agent> &agents) {
 std::vector<int> agentesEmCena(const std::vector<Agent> &agents, int vagas) {
     std::vector<int> v = ordemDaFila(agents);
     if ((int)v.size() > vagas) v.resize(vagas - 1);
+    const auto grupo = [](const Agent &a) {
+        return a.state == AgentState::Working ? 0
+               : a.state == AgentState::Blocked ? 1 : acabouAgora(a) ? 2 : 3;
+    };
     std::sort(v.begin(), v.end(), [&](int x, int y) {
         const Agent &a = agents[x], &b = agents[y];
-        return std::tie(a.origem, a.id, x) < std::tie(b.origem, b.id, y);
+        return std::make_tuple(grupo(a), a.origem, std::cref(a.id), x) <
+               std::make_tuple(grupo(b), b.origem, std::cref(b.id), y);
     });
     return v;
 }

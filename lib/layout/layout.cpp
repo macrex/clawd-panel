@@ -217,10 +217,10 @@ RuasGeo ruasDosAgentes(int n, bool emPe) {
     RuasGeo g;
     if (n > LOTES_MAX) n = LOTES_MAX;
     const bool cheia = n > 4;
-    const int X = 14, Y = emPe ? 228 : 206, W = emPe ? 292 : 452;
+    const int X = 14, Y = emPe ? 228 : 203, W = emPe ? 292 : 452;
     // Com um ou dois agentes deitado o lote nao estica: o resto e rua vazia.
     const int cols = emPe ? (n > 9 ? 4 : n > 6 ? 3 : 2) : n < 3 ? 3 : n;
-    const int alt  = !emPe ? 61 : cheia ? 72 : 110;
+    const int alt  = !emPe ? 64 : cheia ? 72 : 110;
     const int vao  = cheia ? 6 : 8;
     g.esc = emPe && !cheia ? 2 : 1;
     for (int i = 0; i < n; i++) {
@@ -230,4 +230,26 @@ RuasGeo ruasDosAgentes(int n, bool emPe) {
         g.lotes.push_back({X + x0, y, x1 - x0, alt});
     }
     return g;
+}
+
+int recuoDaBorda(int i, int n) {
+    static const int CANTO[] = {5, 3, 2, 1, 1};
+    const int d = i < n - 1 - i ? i : n - 1 - i;
+    return d < 5 ? CANTO[d] : 0;
+}
+
+// Cada lado leva o canto que vem antes dele: comeca na diagonal (o ponto 2, que
+// os dois lados dividem) e para um antes da diagonal seguinte.
+int perimetro(int w, int h) { return 2 * (w - 5 + h - 5); }
+
+void pontoDaBorda(int k, int w, int h, int &i, int &j) {
+    int lado = 0;
+    for (; k >= (lado % 2 ? h : w) - 5; lado++) k -= (lado % 2 ? h : w) - 5;
+    const int n = lado % 2 ? h : w, t = k + 2, fundo = recuoDaBorda(t, n);
+    switch (lado) {
+        case 0:  i = t;             j = fundo;         break;
+        case 1:  i = w - 1 - fundo; j = t;             break;
+        case 2:  i = w - 1 - t;     j = h - 1 - fundo; break;
+        default: i = fundo;         j = h - 1 - t;     break;
+    }
 }

@@ -89,9 +89,9 @@ int degrauNaFila(const Agent &a);
 std::vector<int> ordemDaFila(const std::vector<Agent> &agents);
 
 // ---- Os agentes em cena ----
-// Em INDICES de `agents`. A ordem e a do id, e nao a da API nem a do estado: o
-// agente que para ou volta a rodar fica onde estava, e e o bicho que muda. Com
-// mais de `vagas`, a ultima e da contagem ("+N"), e quem entra e o comeco da fila
+// Em INDICES de `agents`. Primeiro quem roda, depois quem espera voce, quem acabou
+// agora e, no fim, quem parou. Dentro de cada grupo a ordem e a do id, e nao a da API:
+// so muda de lugar quem muda de estado. Com mais de `vagas`, a ultima e da contagem ("+N"), e quem entra e o comeco da fila
 // de atencao — a que pede voce nunca e a que sobra.
 std::vector<int> agentesEmCena(const std::vector<Agent> &agents, int vagas);
 

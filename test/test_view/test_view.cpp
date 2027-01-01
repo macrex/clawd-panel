@@ -432,8 +432,27 @@ void test_fatias_dos_modelos(void) {
     TEST_ASSERT_EQUAL(0, (int)fatiasDosModelos(vazio, 4).size());
 }
 
+void test_o_turno_grande_encolhe_so_o_resto(void) {
+    TurnoGrande g = turnoGrande("23m57", 62);
+    TEST_ASSERT_EQUAL_STRING("23m", g.cabeca.c_str());
+    TEST_ASSERT_EQUAL_STRING("57", g.resto.c_str());
+    TEST_ASSERT_EQUAL_INT(2, g.corpo);
+    TEST_ASSERT_EQUAL_INT(58, g.larg);
+    g = turnoGrande("23m57", 47);                  // cinco agentes deitado
+    TEST_ASSERT_EQUAL_INT(1, g.corpo);
+    TEST_ASSERT_EQUAL_INT(47, g.larg);
+    g = turnoGrande("23m57", 46);
+    TEST_ASSERT_EQUAL_INT(0, g.corpo);             // some o resto, nunca a cabeca
+    TEST_ASSERT_EQUAL_INT(34, g.larg);
+    TEST_ASSERT_EQUAL_INT(35, turnoGrande("1h58", 35).larg);      // doze agentes
+    TEST_ASSERT_EQUAL_STRING("55s", turnoGrande("55s", 47).cabeca.c_str());
+    TEST_ASSERT_EQUAL_INT(34, turnoGrande("55s", 47).larg);
+    TEST_ASSERT_TRUE(turnoGrande("", 47).cabeca.empty());         // sem dado
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
+    RUN_TEST(test_o_turno_grande_encolhe_so_o_resto);
     RUN_TEST(test_modelo_no_chip_perde_o_parentese);
     RUN_TEST(test_modelo_no_chip_corta_na_palavra);
     RUN_TEST(test_modelo_no_chip_palavra_unica_e_limite);

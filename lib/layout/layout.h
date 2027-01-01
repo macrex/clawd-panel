@@ -223,10 +223,25 @@ bool gradeCelula(const Grade &g, int i, int total, Alvo &out);
 // dois lotes, com o bicho em dobro; de cinco agentes para cima, tres ruas mais
 // baixas. Quem desenha e quem responde ao dedo leem esta mesma conta.
 const int LOTES_MAX = 12;    // passou disso, o ultimo lote diz "+N"
-const int RUA_PE    = 28;    // abaixo do chao: a placa do nome e as etiquetas
+// Abaixo do chao: a barra do contexto, a placa do nome e, no lote largo, as etiquetas;
+// no estreito, onde nada cabe ao lado do poste, o tempo em corpo 2.
+inline bool loteLargo(int w) { return w >= 90; }
+inline int  peDoLote(int w)  { return loteLargo(w) ? 32 : 35; }
 
 struct RuasGeo {
     std::vector<Alvo> ruas, lotes;
     int esc = 1;             // o tamanho do bicho
 };
 RuasGeo ruasDosAgentes(int n, bool emPe);
+
+// ---- A borda de quem roda ----
+// O contorno de um retangulo de canto redondo, pixel a pixel: e o caminho da luz que da a
+// volta no lote.
+
+// Quantos pixels o canto come na linha `i` de um lado de `n` (>= 10) pixels.
+int recuoDaBorda(int i, int n);
+
+// O tamanho do contorno e o `k`-esimo ponto dele (0 <= k < perimetro), no sentido
+// do relogio a partir do canto de cima a esquerda.
+int  perimetro(int w, int h);
+void pontoDaBorda(int k, int w, int h, int &i, int &j);

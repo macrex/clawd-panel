@@ -157,9 +157,9 @@ void test_ruas_deitadas(void) {
     const RuasGeo g = ruasDosAgentes(4, false);
     TEST_ASSERT_EQUAL_INT(1, (int)g.ruas.size());
     TEST_ASSERT_EQUAL_INT(1, g.esc);
-    confereAlvo(g.ruas[0], 14, 206, 452, 61);
-    confereAlvo(g.lotes[0], 14, 206, 113, 61);
-    confereAlvo(g.lotes[3], 353, 206, 113, 61);
+    confereAlvo(g.ruas[0], 14, 203, 452, 64);
+    confereAlvo(g.lotes[0], 14, 203, 113, 64);
+    confereAlvo(g.lotes[3], 353, 203, 113, 64);
     // Um agente so nao ganha a rua inteira: a placa dele teria 444 px.
     TEST_ASSERT_EQUAL_INT(150, ruasDosAgentes(1, false).lotes[0].w);
     // Doze lado a lado: ninguem que dorme fica atras de um "+N".
@@ -195,13 +195,13 @@ void test_lotes_nao_se_sobrepoem_nem_saem_da_rua(void) {
             TEST_ASSERT_EQUAL_INT(n < LOTES_MAX ? n : LOTES_MAX, (int)v.size());
             for (const Alvo &r : g.ruas)
                 TEST_ASSERT_TRUE(r.x == 14 && r.x + r.w == (emPe ? 306 : 466) &&
-                                 r.y >= (emPe ? 228 : 206) &&
+                                 r.y >= (emPe ? 228 : 203) &&
                                  r.y + r.h <= (emPe ? 456 : 267));
             for (size_t i = 0; i < v.size(); i++) {
                 const Alvo &a = v[i];
                 // O bicho e o poste cabem no lote, e o bicho embaixo do poste.
                 TEST_ASSERT_TRUE(a.w >= 32 * g.esc + 5);
-                TEST_ASSERT_TRUE(a.h - RUA_PE >= 22 * g.esc + 6);
+                TEST_ASSERT_TRUE(a.h - peDoLote(a.w) >= 22 * g.esc + 6);
                 bool dentroDeUma = false;
                 for (const Alvo &r : g.ruas)
                     dentroDeUma |= a.y == r.y && a.h == r.h && a.x >= r.x &&
@@ -213,6 +213,49 @@ void test_lotes_nao_se_sobrepoem_nem_saem_da_rua(void) {
             }
         }
     }
+}
+
+// ---- A borda de quem roda ----
+// A luz anda pixel a pixel: o caminho tem que ser continuo, fechado, sem repetir
+// ponto, e cobrir as pontas de cada linha do lote — senao a borda aparece com
+// falha no canto.
+void test_a_borda_e_um_caminho_fechado_no_contorno(void) {
+    const int casos[][2] = {{150, 64}, {113, 64}, {37, 64}, {146, 110}, {73, 72}};
+    for (const auto &t : casos) {
+        const int w = t[0], h = t[1], P = perimetro(w, h);
+        std::vector<char> visto(w * h, 0);
+        int ai, aj;
+        pontoDaBorda(P - 1, w, h, ai, aj);
+        for (int k = 0; k < P; k++) {
+            int i, j;
+            pontoDaBorda(k, w, h, i, j);
+            TEST_ASSERT_TRUE(i >= 0 && i < w && j >= 0 && j < h);
+            TEST_ASSERT_FALSE(visto[j * w + i]);
+            visto[j * w + i] = 1;
+            TEST_ASSERT_TRUE(abs(i - ai) <= 1 && abs(j - aj) <= 1);
+            ai = i; aj = j;
+        }
+        for (int j = 0; j < h; j++) {
+            TEST_ASSERT_TRUE(visto[j * w + recuoDaBorda(j, h)]);
+            TEST_ASSERT_TRUE(visto[j * w + w - 1 - recuoDaBorda(j, h)]);
+        }
+        for (int i = 0; i < w; i++) {
+            TEST_ASSERT_TRUE(visto[recuoDaBorda(i, w) * w + i]);
+            TEST_ASSERT_TRUE(visto[(h - 1 - recuoDaBorda(i, w)) * w + i]);
+        }
+    }
+}
+
+// No sentido do relogio, a partir do canto de cima a esquerda.
+void test_a_borda_anda_no_sentido_do_relogio(void) {
+    int i, j;
+    pontoDaBorda(0, 192, 56, i, j);
+    TEST_ASSERT_TRUE(i < 8 && j < 8);
+    pontoDaBorda(50, 192, 56, i, j);
+    TEST_ASSERT_EQUAL_INT(0, j);
+    TEST_ASSERT_TRUE(i > 8);
+    pontoDaBorda(perimetro(192, 56) - 20, 192, 56, i, j);
+    TEST_ASSERT_EQUAL_INT(0, i);                       // a volta fecha subindo
 }
 
 // ---- Os dois aneis da primeira tela DEITADA ----
@@ -320,6 +363,8 @@ int main(int, char **) {
     RUN_TEST(test_ruas_deitadas);
     RUN_TEST(test_ruas_em_pe);
     RUN_TEST(test_lotes_nao_se_sobrepoem_nem_saem_da_rua);
+    RUN_TEST(test_a_borda_e_um_caminho_fechado_no_contorno);
+    RUN_TEST(test_a_borda_anda_no_sentido_do_relogio);
     RUN_TEST(test_linhas_da_fila);
     return UNITY_END();
 }

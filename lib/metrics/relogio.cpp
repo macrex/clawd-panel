@@ -67,6 +67,12 @@ Clock relogioDe(long epochLocal) {
     return c;
 }
 
+bool ehNatal(const Clock &c) {
+    int dia = 0, mes = 0;
+    return sscanf(c.date.c_str(), "%d/%d", &dia, &mes) == 2 &&
+           (mes == 12 || (mes == 1 && dia <= 6));
+}
+
 std::string horaDaquiA(const Clock &c, long segundos) {
     long tot = 0;
     if (!minutoDaquiA(c, segundos, tot)) return "";

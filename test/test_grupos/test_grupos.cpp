@@ -286,19 +286,31 @@ static void confereIndices(const std::vector<int> &esperado,
         TEST_ASSERT_EQUAL_INT(esperado[i], veio[i]);
 }
 
-// A API reordena a lista a cada mudanca de estado. Na tela, ninguem anda: so o
-// bicho muda. Os agentes da outra maquina vem depois dos desta.
-void test_em_cena_ninguem_troca_de_lugar(void) {
+// Quem roda vem primeiro, e quem terminou vai para o fim da fila.
+void test_em_cena_quem_roda_vem_primeiro(void) {
+    std::vector<Agent> as = {agId("a", AgentState::Idle),
+                             agId("b", AgentState::Idle),
+                             agId("c", AgentState::Blocked),
+                             agId("e", AgentState::Working),
+                             agId("d", AgentState::Working, 1),
+                             agId("f", AgentState::Working)};
+    as[1].done = true;                                     // pronto, e nao parado
+    confereIndices({3, 5, 4, 2, 1, 0}, grupos::agentesEmCena(as, 8));
+}
+
+// A API reordena a lista a cada mudanca de estado. Na tela so anda quem mudou: no mesmo
+// estado a ordem e a do id, e os agentes da outra maquina vem depois dos desta.
+void test_em_cena_so_anda_quem_muda_de_estado(void) {
     std::vector<Agent> antes = {agId("b", AgentState::Working),
                                 agId("c", AgentState::Idle),
                                 agId("0", AgentState::Idle, 1),
                                 agId("a", AgentState::Idle)};
-    confereIndices({3, 0, 1, 2}, grupos::agentesEmCena(antes, 8));
+    confereIndices({0, 3, 1, 2}, grupos::agentesEmCena(antes, 8));
     std::vector<Agent> depois = {agId("c", AgentState::Blocked),
                                  agId("a", AgentState::Working),
                                  agId("b", AgentState::Idle),
                                  agId("0", AgentState::Idle, 1)};
-    confereIndices({1, 2, 0, 3}, grupos::agentesEmCena(depois, 8));
+    confereIndices({1, 0, 2, 3}, grupos::agentesEmCena(depois, 8));
 }
 
 // Nao coube: sobra lugar para a contagem, e quem sobra e quem esta parado.
@@ -307,7 +319,7 @@ void test_em_cena_corta_em_quem_esta_parado(void) {
                              agId("b", AgentState::Idle),
                              agId("c", AgentState::Working),
                              agId("d", AgentState::Blocked)};
-    confereIndices({0, 1, 2, 3}, grupos::agentesEmCena(as, 4));
+    confereIndices({2, 3, 0, 1}, grupos::agentesEmCena(as, 4));
     confereIndices({2, 3}, grupos::agentesEmCena(as, 3));
 }
 
@@ -349,7 +361,8 @@ int main(int, char **) {
     RUN_TEST(test_cabecalho_orfao_nao_e_desenhado);
     RUN_TEST(test_card_deitado_cabe_quatro_e_a_quinta_vira_mais_um);
     RUN_TEST(test_altura_zero_nao_cabe_nada);
-    RUN_TEST(test_em_cena_ninguem_troca_de_lugar);
+    RUN_TEST(test_em_cena_quem_roda_vem_primeiro);
+    RUN_TEST(test_em_cena_so_anda_quem_muda_de_estado);
     RUN_TEST(test_em_cena_corta_em_quem_esta_parado);
     RUN_TEST(test_em_cena_sem_sessao_fica_vazio);
     RUN_TEST(test_acabou_agora);

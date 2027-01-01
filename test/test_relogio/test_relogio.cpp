@@ -277,6 +277,21 @@ void test_o_tempo_nao_anda_para_tras(void) {
     TEST_ASSERT_TRUE(epochAceitavel(SABADO_10H59, SABADO_10H59));
 }
 
+void test_o_natal_vai_de_dezembro_ate_o_dia_de_reis(void) {
+    const auto em = [](const char *data) {
+        Clock c;
+        c.date = data;
+        return ehNatal(c);
+    };
+    TEST_ASSERT_FALSE(em("30/11"));
+    TEST_ASSERT_TRUE(em("01/12"));
+    TEST_ASSERT_TRUE(em("31/12"));
+    TEST_ASSERT_TRUE(em("06/01"));
+    TEST_ASSERT_FALSE(em("07/01"));
+    TEST_ASSERT_FALSE(em("25/10"));
+    TEST_ASSERT_FALSE(em(""));          // sem hora ainda
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_prazo_dias_bate_com_a_api);
@@ -302,6 +317,7 @@ int main(int, char **) {
     RUN_TEST(test_sem_relogio_na_placa_nao_ha_virada);
     RUN_TEST(test_metrica_desconhecida_nao_tem_virada);
     RUN_TEST(test_a_data_da_semana_atravessa_o_calendario);
+    RUN_TEST(test_o_natal_vai_de_dezembro_ate_o_dia_de_reis);
     RUN_TEST(test_epoch_abaixo_do_minimo_e_recusado);
     RUN_TEST(test_sem_piso_qualquer_hora_plausivel_serve);
     RUN_TEST(test_o_tempo_nao_anda_para_tras);
