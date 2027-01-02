@@ -215,6 +215,29 @@ void test_lotes_nao_se_sobrepoem_nem_saem_da_rua(void) {
     }
 }
 
+// ---- Os temas de tela propria ----
+void test_os_lugares_cabem_na_tela_e_nao_se_sobrepoem(void) {
+    for (bool emPe : {false, true}) {
+        TEST_ASSERT_TRUE(lugaresDosAgentes(0, emPe).empty());
+        for (int n = 1; n <= 12; n++) {
+            const std::vector<Alvo> v = lugaresDosAgentes(n, emPe);
+            TEST_ASSERT_EQUAL_INT(n < LUGARES_MAX ? n : LUGARES_MAX, (int)v.size());
+            for (size_t i = 0; i < v.size(); i++) {
+                const Alvo &a = v[i];
+                TEST_ASSERT_TRUE(a.x >= 14 && a.x + a.w <= (emPe ? 306 : 466));
+                TEST_ASSERT_TRUE(a.y + a.h <= (emPe ? 462 : 304));
+                TEST_ASSERT_TRUE(a.w >= (emPe ? 70 : 56));     // em pe o bicho e em dobro
+                for (size_t j = 0; j < i; j++)
+                    TEST_ASSERT_TRUE(a.x >= v[j].x + v[j].w || a.y >= v[j].y + v[j].h);
+                // O dedo no anel nao pode abrir o terminal de ninguem.
+                for (int qual = 0; emPe && qual < 2; qual++)
+                    TEST_ASSERT_TRUE(a.y >= alvoAnelProprio(qual).y + alvoAnelProprio(qual).h);
+            }
+        }
+    }
+    TEST_ASSERT_TRUE(alvoAnelProprio(0).x + alvoAnelProprio(0).w <= alvoAnelProprio(1).x);
+}
+
 // ---- A borda de quem roda ----
 // A luz anda pixel a pixel: o caminho tem que ser continuo, fechado, sem repetir
 // ponto, e cobrir as pontas de cada linha do lote — senao a borda aparece com
@@ -363,6 +386,7 @@ int main(int, char **) {
     RUN_TEST(test_ruas_deitadas);
     RUN_TEST(test_ruas_em_pe);
     RUN_TEST(test_lotes_nao_se_sobrepoem_nem_saem_da_rua);
+    RUN_TEST(test_os_lugares_cabem_na_tela_e_nao_se_sobrepoem);
     RUN_TEST(test_a_borda_e_um_caminho_fechado_no_contorno);
     RUN_TEST(test_a_borda_anda_no_sentido_do_relogio);
     RUN_TEST(test_linhas_da_fila);

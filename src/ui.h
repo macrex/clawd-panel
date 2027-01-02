@@ -82,9 +82,13 @@ void duasFontes(bool v);
 //             aneis e da fileira de cartoes.
 //   ajustes — o PAINEL DE AJUSTES por cima da pagina.
 //   noite   — o MODO NOITE: a tela escura, so com a hora e os limites.
+//   menuDeTemas — os temas no lugar do painel de ajustes, ate ele fechar.
+//   tema    — a escolha do painel (ajustes::TemaTela).
 void fila(bool v);
 void ajustes(bool v);
 void noite(bool v);
+void menuDeTemas();
+void tema(int v);
 
 // O que o painel de ajustes MOSTRA. Quem sabe e o laco (a NVS, o relogio do
 // silencio, o radio); a UI so desenha. Preenchido antes de cada desenho com o

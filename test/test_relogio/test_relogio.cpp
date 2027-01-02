@@ -292,6 +292,15 @@ void test_o_natal_vai_de_dezembro_ate_o_dia_de_reis(void) {
     TEST_ASSERT_FALSE(em(""));          // sem hora ainda
 }
 
+void test_a_virada_do_ano_sao_dois_dias(void) {
+    Clock c;
+    for (const char *d : {"31/12", "01/01"}) { c.date = d; TEST_ASSERT_TRUE(ehAnoNovo(c)); }
+    for (const char *d : {"30/12", "02/01", "01/10", "31/01", ""}) {
+        c.date = d;
+        TEST_ASSERT_FALSE(ehAnoNovo(c));
+    }
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_prazo_dias_bate_com_a_api);
@@ -318,6 +327,7 @@ int main(int, char **) {
     RUN_TEST(test_metrica_desconhecida_nao_tem_virada);
     RUN_TEST(test_a_data_da_semana_atravessa_o_calendario);
     RUN_TEST(test_o_natal_vai_de_dezembro_ate_o_dia_de_reis);
+    RUN_TEST(test_a_virada_do_ano_sao_dois_dias);
     RUN_TEST(test_epoch_abaixo_do_minimo_e_recusado);
     RUN_TEST(test_sem_piso_qualquer_hora_plausivel_serve);
     RUN_TEST(test_o_tempo_nao_anda_para_tras);

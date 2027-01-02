@@ -253,3 +253,20 @@ void pontoDaBorda(int k, int w, int h, int &i, int &j) {
         default: i = fundo;         j = h - 1 - t;     break;
     }
 }
+
+std::vector<Alvo> lugaresDosAgentes(int n, bool emPe) {
+    if (n > LUGARES_MAX) n = LUGARES_MAX;
+    const int cols = !emPe || n < 3 ? n : n < 5 ? 2 : n < 7 ? 3 : 4;
+    const int W = (emPe ? 320 : TELA_W) - 2 * MARG;
+    std::vector<Alvo> v;
+    for (int i = 0; i < n; i++) {
+        const int c = i % cols, x = c * W / cols;
+        v.push_back({MARG + x, emPe ? 240 + 112 * (i / cols) : 206,
+                     (c + 1) * W / cols - x, emPe ? 104 : 96});
+    }
+    return v;
+}
+
+Alvo alvoAnelProprio(int qual) {
+    return Alvo{qual ? xDaSemana() : MARG, 56, LIM_W, 164};
+}

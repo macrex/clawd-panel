@@ -202,6 +202,44 @@ void test_o_aviso_do_poll(void) {
     TEST_ASSERT_TRUE(Aviso::Nenhum == avisoDoPoll(1, 1, true, true));
 }
 
+// ---- O tema ----
+
+void test_o_tema_automatico_segue_a_data(void) {
+    const auto em = [](const char *data, int escolha) {
+        Clock c;
+        c.date = data;
+        return temaEmCena(escolha, c);
+    };
+    TEST_ASSERT_EQUAL(NATAL, em("30/12", AUTO));
+    TEST_ASSERT_EQUAL(ANO_NOVO, em("31/12", AUTO));
+    TEST_ASSERT_EQUAL(ANO_NOVO, em("01/01", AUTO));
+    TEST_ASSERT_EQUAL(NATAL, em("02/01", AUTO));
+    TEST_ASSERT_EQUAL(NORMAL, em("07/01", AUTO));
+    TEST_ASSERT_EQUAL(NORMAL, em("", AUTO));           // sem hora ainda
+    // A escolha ganha da data; lixo na NVS volta ao automatico.
+    TEST_ASSERT_EQUAL(NORMAL, em("25/12", NORMAL));
+    TEST_ASSERT_EQUAL(PAPEL, em("25/12", PAPEL));
+    TEST_ASSERT_EQUAL(NATAL, em("25/12", TEMAS_TELA));
+    TEST_ASSERT_EQUAL_STRING("Auto", nomeDoTema(TEMAS_TELA));
+    TEST_ASSERT_EQUAL_STRING("Vila de papel", nomeDoTema(PAPEL));
+}
+
+void test_os_quadros_de_tema_cabem_e_respondem_ao_dedo(void) {
+    for (bool retrato : {false, true})
+        for (int t = 0; t < TEMAS_TELA; t++) {
+            const Alvo q = quadroDoTema(t, retrato);
+            TEST_ASSERT_TRUE(q.x + q.w <= (retrato ? 320 : 480) && q.y + q.h <= (retrato ? 480 : 320));
+            for (int x : {q.x, q.x + q.w - 1})
+                for (int y : {q.y, q.y + q.h - 1})
+                    TEST_ASSERT_EQUAL(TEMA_0 + t, temaNoPonto(x, y, retrato));
+        }
+    TEST_ASSERT_EQUAL(-1, temaNoPonto(100, 10, false));
+    // So os tres ultimos trocam a tela inteira, e o automatico nunca cai neles.
+    TEST_ASSERT_FALSE(telaPropria(PAPEL));
+    TEST_ASSERT_TRUE(telaPropria(PULSO) && telaPropria(MATRIZ));
+    TEST_ASSERT_EQUAL_STRING("Matriz LED", nomeDoTema(MATRIZ));
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_noite_atravessa_a_meia_noite);
@@ -224,5 +262,7 @@ int main(int, char **) {
     RUN_TEST(test_ordem_dos_botoes);
     RUN_TEST(test_prazo_vencido_fica_morto);
     RUN_TEST(test_o_aviso_do_poll);
+    RUN_TEST(test_o_tema_automatico_segue_a_data);
+    RUN_TEST(test_os_quadros_de_tema_cabem_e_respondem_ao_dedo);
     return UNITY_END();
 }

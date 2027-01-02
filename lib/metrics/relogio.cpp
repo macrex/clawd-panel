@@ -73,6 +73,10 @@ bool ehNatal(const Clock &c) {
            (mes == 12 || (mes == 1 && dia <= 6));
 }
 
+bool ehAnoNovo(const Clock &c) {
+    return c.date == "31/12" || c.date == "01/01";
+}
+
 std::string horaDaquiA(const Clock &c, long segundos) {
     long tot = 0;
     if (!minutoDaquiA(c, segundos, tot)) return "";

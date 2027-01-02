@@ -84,6 +84,7 @@ ajustes::Escolhas lerEscolhas() {
     e.degrau = p.getChar("aj_degrau", e.degrau);
     e.som    = p.getBool("aj_som", e.som);
     e.noite  = p.getBool("aj_noite", e.noite);
+    e.tema   = p.getUChar("aj_tema", e.tema);
     p.end();
     return e;
 }
@@ -96,6 +97,7 @@ void guardarEscolhas(const ajustes::Escolhas &e) {
     p.putChar("aj_degrau", (int8_t)e.degrau);
     p.putBool("aj_som", e.som);
     p.putBool("aj_noite", e.noite);
+    p.putUChar("aj_tema", (uint8_t)e.tema);
     p.end();
 }
 

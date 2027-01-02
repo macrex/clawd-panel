@@ -54,6 +54,9 @@ bool calendarioDe(long epochLocal, struct tm &tm);
 // data que esta no cabecalho. Falso quando a placa nao sabe que dia e.
 bool ehNatal(const Clock &c);
 
+// A virada: 31 de dezembro e 1o de janeiro.
+bool ehAnoNovo(const Clock &c);
+
 // A hora daqui a `segundos`, a partir do relogio do cabecalho, em 24h e
 // arredondada a cinco minutos: "21:35h", ou "21h" na hora cheia. Vazio quando
 // o relogio nao e conhecido. E a hora do instante do reset e da previsao.

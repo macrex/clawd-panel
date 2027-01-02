@@ -94,6 +94,7 @@ bool g_duasFontes = false;
 bool g_fila    = false;
 bool g_ajustes = false;
 bool g_noite   = false;
+bool g_temas   = false;      // o menu de temas, aberto de dentro do painel de ajustes
 // O que a tela da noite mostrou por ultimo (ver drawNoite). Vazio = a proxima
 // chamada desenha de qualquer jeito.
 std::string g_noiteVisto;
@@ -2836,36 +2837,193 @@ uint32_t sorteio(uint32_t a, uint32_t b) {
     return h ^ h >> 16;
 }
 
-// ---- O Natal ----
-// De dezembro ao dia de Reis (ver ehNatal) cai neve na tela nova, e o que e horizontal
-// junta um pouco dela. O enfeite nunca cobre um dado: o que se mexe so pinta onde a tela
-// esta vazia (ver `enfeitar`).
-bool g_natal = false;
+// ---- Os temas da tela nova ----
+// O Natal, o ano novo, o Olho de brasa e a Vila de papel vestem a mesma tela: o que e
+// horizontal junta alguma coisa, algo cai pela tela e alguem cruza o rodape. Quem escolhe
+// e o painel de ajustes, ou a data (ver ajustes::temaEmCena). O enfeite nunca cobre um
+// dado: o que se mexe so pinta onde a tela esta vazia (ver `enfeitar`).
+namespace aj = ::ajustes;
+int g_escolha = aj::AUTO;        // o que o painel de ajustes diz
+int g_doDia   = aj::NORMAL;      // o que AUTO daria hoje
+int g_tema    = aj::NORMAL;      // o que veste a tela; nunca AUTO nem um de tela propria
+int g_propria = 0;               // o tema de tela propria no ar; 0 = a tela de sempre
+
 const uint16_t NEVE        = RGB565(238, 243, 255);
 const uint16_t NEVE_SOMBRA = RGB565(180, 195, 232);
+const uint16_t FOLHA       = RGB565(236, 226, 202);     // o papel, e a sombra dele
+const uint16_t FOLHA_SOMBRA = RGB565(150, 144, 132);
+const uint16_t FESTA[] = {RGB565(255, 206,  92), RGB565(255, 112, 168),
+                          RGB565( 92, 214, 214), RGB565(250, 246, 232)};
+const uint16_t RETALHO[] = {RGB565( 86, 150, 164), RGB565(214, 164,  66),
+                            RGB565(146,  92, 150)};
 
-// A neve que assentou numa borda: a base em `y`, subindo ate `alto`.
+// O indice de um ponto da tela no framebuffer, que esta sempre em pe.
+uint32_t posNoQuadro(int x, int y) {
+    return display::retrato() ? y * PANEL_W + x : x * PANEL_W + PANEL_W - 1 - y;
+}
+
+// O que assentou numa borda, com a base em `y` e subindo ate `alto`: neve, papel rasgado,
+// confete ou brasa.
 void drawMonte(Arduino_Canvas *g, int x, int y, int w, int alto, bool noEscuro = false) {
-    if (!g_natal) return;
+    if (g_tema == aj::NORMAL) return;
     const auto cor = [&](uint16_t c) {
         return noEscuro ? misturar(c, RGB565(27, 33, 62), 60, 100) : c;
     };
-    for (int i = 0; i < w; i++) {
-        const int h = i < 2 || i >= w - 2 ? 1 : 1 + sorteio((x + i) / 4, y) % alto;
-        g->drawFastVLine(x + i, y - h, h, cor(NEVE));
+    if (g_tema == aj::NATAL || g_tema == aj::PAPEL) {
+        const bool papel = g_tema == aj::PAPEL;
+        for (int i = 0; i < w; i++) {
+            const int h = i < 2 || i >= w - 2
+                              ? 1 : 1 + sorteio((x + i) / (papel ? 3 : 4), y) % alto;
+            g->drawFastVLine(x + i, y - h, h, cor(papel ? FOLHA : NEVE));
+        }
+        g->drawFastHLine(x, y - 1, w, cor(papel ? FOLHA_SOMBRA : NEVE_SOMBRA));
+        return;
     }
-    g->drawFastHLine(x, y - 1, w, cor(NEVE_SOMBRA));
+    for (int i = 0; i < w; i++) {
+        const uint32_t s = sorteio(x + i, y * 3);
+        const bool em2 = alto > 1 && s % 11 == 0;
+        if (g_tema == aj::ANO_NOVO) {
+            if (s % 5 < 3) g->drawPixel(x + i, y - 1, cor(FESTA[(s >> 4) % 4]));
+            if (em2)       g->drawPixel(x + i, y - 2, cor(FESTA[(s >> 6) % 4]));
+        } else {
+            g->drawPixel(x + i, y - 1,
+                         cor(s % 5 ? misturar(RGB565(104, 24, 34), RGB565(196, 60, 40),
+                                              (s >> 8) % 100, 100)
+                                   : RGB565(255, 170, 84)));
+            if (em2) g->drawPixel(x + i, y - 2, cor(RGB565(176, 66, 36)));
+        }
+    }
 }
 
-// No alto de um anel, mais grossa no meio e escorrendo um pouco para dentro.
-void drawNeveNoAnel(Arduino_Canvas *g, int cx, int cy, int r) {
-    if (!g_natal) return;
-    for (float a = -150; a < -32; a += 0.4f) {
-        const float k = sinf((a + 150) / 118 * (float)M_PI);
-        const float c = cosf(a * (float)M_PI / 180), s = sinf(a * (float)M_PI / 180);
-        const float fora = r + 0.5f + k * (2 + r / 34);
-        for (float q = r - k * (1.5f + (int)(a + 150) / 4 % 3); q <= fora; q += 0.5f)
-            g->drawPixel(lroundf(cx + q * c), lroundf(cy + q * s), NEVE);
+// No alto de um anel: a neve ou o confete, mais grosso no meio e escorrendo um pouco para
+// dentro. Na Vila de papel, o anel e um recorte preso com duas fitas.
+void drawCapaDoAnel(Arduino_Canvas *g, int cx, int cy, int r1, int r2) {
+    const auto ponto = [&](float a, float q, uint16_t c) {
+        g->drawPixel(lroundf(cx + q * cosf(a)), lroundf(cy + q * sinf(a)), c);
+    };
+    const float GRAU = (float)M_PI / 180;
+    if (g_tema == aj::NATAL || g_tema == aj::ANO_NOVO)
+        for (float a = -150; a < -32; a += 0.4f) {
+            const float k = sinf((a + 150) / 118 * (float)M_PI);
+            const float c = cosf(a * GRAU), s = sinf(a * GRAU);
+            const float fora = r1 + 0.5f + k * (2 + r1 / 34);
+            for (float q = r1 - k * (1.5f + (int)(a + 150) / 4 % 3); q <= fora; q += 0.5f) {
+                const int x = lroundf(cx + q * c), y = lroundf(cy + q * s);
+                const uint32_t h = sorteio(x / 2, y);
+                g->drawPixel(x, y, g_tema == aj::NATAL ? NEVE
+                                   : h % 3 == 0 ? RGB565(206, 148, 52)
+                                                : FESTA[h % 7 < 4 ? 0 : (h >> 5) % 4]);
+            }
+        }
+    if (g_tema != aj::PAPEL) return;
+    for (int k = 0; k < 720; k++) {
+        const float a = k * GRAU / 2;
+        ponto(a, r1 + 1 + (sorteio(k / 10, cx) % 3 == 0), FOLHA);
+        ponto(a, r2 - 1, FOLHA_SOMBRA);
+    }
+    uint16_t *fb = g->getFramebuffer();
+    for (int grau : {-128, -48}) {
+        const float c = cosf(grau * GRAU), s = sinf(grau * GRAU);
+        const float meio = (r1 + r2) / 2 + 3, comp = r1 / 4.6f, larg = r1 / 13.0f;
+        const int fx = lroundf(cx + meio * c), fy = lroundf(cy + meio * s), d = comp + larg + 1;
+        for (int j = -d; j <= d; j++)
+            for (int i = -d; i <= d; i++) {
+                if (fabsf(i * c + j * s) > comp || fabsf(j * c - i * s) > larg) continue;
+                uint16_t &p = fb[posNoQuadro(fx + i, fy + j)];
+                p = misturar(p, RGB565(232, 214, 160), 62, 100);
+            }
+    }
+}
+
+// O Olho de brasa: um aro em degrade por dentro do anel, com seis losangos dando a volta
+// (ver girarIris). A cor e conta do ponto, para o losango saber o que havia atras dele.
+struct Iris { int cx, cy, r2; };
+std::vector<Iris> g_iris;
+
+uint16_t corDaIris(int i, int j, int r2) {
+    const float larg = r2 > 40 ? 9 : 5, d = hypotf(i, j), k = (d - (r2 - larg - 1)) / larg;
+    if (k < 0 || d > r2 - 1) return BG;
+    if (k < 0.14f) return RGB565(255, 150, 70);
+    const uint16_t c = misturar(RGB565(214, 62, 36), RGB565(78, 14, 30), k * 100, 100);
+    const float raio = fmodf(atan2f(j, i) * 36 / (float)M_PI + 99, 2);
+    return fabsf(raio - 1) < 0.3f ? misturar(c, RGB565(255, 140, 60), 26, 100) : c;
+}
+
+// Antes do percentual, que fica por cima dela.
+void drawIris(Arduino_Canvas *g, int cx, int cy, int r2) {
+    if (g_tema != aj::BRASA) return;
+    g_iris.push_back({cx, cy, r2});
+    for (int j = -r2; j <= r2; j++)
+        for (int i = -r2; i <= r2; i++) {
+            const uint16_t c = corDaIris(i, j, r2);
+            if (c != BG) g->drawPixel(cx + i, cy + j, c);
+        }
+}
+
+// O cenario parado atras dos aneis: a lua em brasa e os bambus, ou a serra de papel.
+void drawCena(Arduino_Canvas *g) {
+    const bool emPe = display::retrato();
+    const int  chao = emPe ? 206 : 191, teto = emPe ? 108 : 50, W = display::telaW();
+    if (g_tema == aj::BRASA) {
+        const int cx = emPe ? 132 : 198, cy = emPe ? 125 : 76, r = emPe ? 12 : 18;
+        for (int j = -r; j <= r; j++)
+            for (int i = -r; i <= r; i++)
+                if (i * i + j * j <= r * (r + 0.6f))
+                    g->drawPixel(cx + i, cy + j,
+                                 misturar(RGB565(255, 176, 92), RGB565(186, 56, 38),
+                                          (j + r) * 50 / r, 100));
+        g->fillRect(cx - r - 9, cy + r / 3, r + 10, 2, BG);
+        g->fillRect(cx - 4, cy + r / 3 + 4, r + 14, 2, BG);
+        for (int k = 0; !emPe && k < 4; k++) {
+            const int x = (k < 2 ? 3 : 470) + k % 2 * 5, lado = k < 2 ? 1 : -1;
+            const uint16_t c = k % 2 ? RGB565(46, 18, 26) : RGB565(84, 34, 38);
+            g->fillRect(x, teto + k % 2 * 16, 2, chao - teto - k % 2 * 16, c);
+            for (int y = 60 + k % 2 * 9; y < chao; y += 17) {
+                g->drawFastHLine(x - 1, y, 4, RGB565(96, 38, 40));
+                for (int n = 0; n < 7; n++) g->drawPixel(x + lado * (2 + n), y - 2 + n / 2, c);
+            }
+        }
+    }
+    if (g_tema != aj::PAPEL) return;
+    const struct { int alto, passo, desvio; uint16_t cor, fio, gelo; } SERRAS[] = {
+        {emPe ? 34 : 52, emPe ? 61 : 83, 31,
+         RGB565(18, 24, 36), RGB565(34, 42, 58), RGB565(62, 70, 88)},
+        {emPe ? 22 : 34, emPe ? 43 : 57, 62,
+         RGB565(24, 32, 46), RGB565(44, 54, 72), RGB565(84, 92, 108)}};
+    for (const auto &m : SERRAS)
+        for (int x = 0; x < W; x++) {
+            const int u = (x + m.desvio) % m.passo;
+            const int pico = m.alto - sorteio((x + m.desvio) / m.passo, m.desvio) % (m.alto / 2);
+            const int h = pico - abs(u - m.passo / 2) * 5 / 4;
+            if (h <= 0) continue;
+            g->drawFastVLine(x, chao - h, h, m.cor);
+            if (h > 6 && h > pico - 9) g->drawFastVLine(x, chao - h, 4 - (x % 5 > 2), m.gelo);
+            g->drawPixel(x, chao - h, m.fio);
+        }
+    for (int n = 0; n < W / 32; n++) {
+        const int x = (n * 37 + sorteio(n, 9) % 19) % W, h = 10 + sorteio(n, 4) % 7;
+        for (int j = 0; j < h; j++) {
+            const int w = 1 + j % 5 + j / 5;
+            g->drawFastHLine(x - w, chao - h + j, 2 * w + 1,
+                             j % 5 == 4 ? RGB565(40, 62, 62) : RGB565(24, 46, 48));
+        }
+    }
+    g->drawFastHLine(0, chao, W, RGB565(50, 58, 74));
+    if (emPe) return;
+    // A lua e tres estrelas, penduradas na linha do cabecalho.
+    const uint16_t fio = RGB565(96, 92, 88);
+    g->drawFastVLine(198, teto, 14, fio);
+    for (int j = -12; j <= 12; j++)
+        for (int i = -12; i <= 12; i++)
+            if (i * i + j * j <= 151 && (i - 7) * (i - 7) + (j + 4) * (j + 4) > 115)
+                g->drawPixel(198 + i, 76 + j, RGB565(238, 222, 160));
+    const int ESTRELAS[][2] = {{398, 70}, {424, 82}, {450, 66}};
+    for (const auto &e : ESTRELAS) {
+        const uint16_t c = RGB565(226, 196, 108);
+        g->drawFastVLine(e[0], teto, e[1] - teto, fio);
+        g->fillRect(e[0] - 1, e[1] - 4, 3, 9, c);
+        g->fillRect(e[0] - 4, e[1] - 1, 9, 3, c);
+        g->fillRect(e[0] - 2, e[1] - 2, 5, 5, c);
     }
 }
 
@@ -3020,6 +3178,8 @@ void drawAnelLimite(Arduino_Canvas *g, int colX, int colW, const Metric &m,
         }
     }
 
+    drawIris(g, cx, ANEL_CY, ANEL_R2);
+
     // O percentual no MIOLO, corpo 2 da grade na cor do nivel — e o numero que
     // esta tela inteira existe para dizer de longe.
     const std::string pct = pctText(m);
@@ -3058,7 +3218,7 @@ void drawAnelLimite(Arduino_Canvas *g, int colX, int colW, const Metric &m,
         g->print(cortar(inst).c_str());
     }
     g->setFont();
-    drawNeveNoAnel(g, cx, ANEL_CY, ANEL_R1);
+    drawCapaDoAnel(g, cx, ANEL_CY, ANEL_R1, ANEL_R2);
 }
 
 // ---- A barra do FABLE ----
@@ -3223,6 +3383,7 @@ const uint16_t CALCADA = RGB565(18, 20, 31);
 struct Lote {
     int  x, y, w, h;
     int  xRua;            // os predios continuam de um lote para o outro
+    int  wRua = display::telaW() - 2 * R_MARG;
     int  chao, esc;
     bool larga;           // cabem o estado e o tempo ao lado do poste
     int  poste, topo;     // a coluna e o alto do poste
@@ -3240,15 +3401,31 @@ struct Lote {
           texto(chao - (escala == 2 ? 38 : 29)), passo(escala == 2 ? 13 : 11) {}
 };
 
+// O que cada tema muda no fundo: o ceu (a cor no alto e quanto ela soma ate o chao), os
+// predios, as janelas (uma acesa em cada `raras`) e o fio do telhado, preto quando nao ha.
+enum Forma : uint8_t { PREDIO, PAGODE, SERRA };
+struct Cenario {
+    uint8_t ceu[6], predio[3], janela[3], telha[3], raras;
+    Forma   forma;
+};
+const Cenario CENARIOS[aj::TEMAS_TELA] = {
+    {},
+    {{13, 18, 40, 29, 29, 48}, {23, 27, 56}, { 77,  70, 80}, {  0,   0,   0}, 5, PREDIO},
+    {{13, 18, 40, 29, 29, 48}, {23, 27, 56}, { 77,  70, 80}, {118, 130, 172}, 5, PREDIO},
+    {{12, 10, 38, 42, 18, 58}, {22, 18, 50}, {196, 150, 72}, { 96,  76, 112}, 3, PREDIO},
+    {{24, 10, 22, 76, 22, 18}, {26, 10, 18}, {226, 104, 44}, {104,  34,  36}, 4, PAGODE},
+    {{24, 32, 58, 20, 24, 34}, {40, 54, 76}, { 40,  54, 76}, {196, 196, 190}, 1, SERRA}};
+
 // O fundo de um lote: o ceu, com os predios, as estrelas e o poste aceso em `forca` %, e
 // a calcada. A cor e conta pura do ponto: o quadro de animacao repinta so o que esta atras
 // do bicho e acha o mesmo ceu, e a neve sabe o que havia atras dela.
 struct Fundo {
-    Lote        l;
-    const Tema *t;
-    int         forca;                 // 0 = apagado
-    int         i, col, telhado, beira, canto, fio;      // da coluna escolhida
-    bool        predio;
+    Lote           l;
+    const Tema    *t;
+    const Cenario *c = &CENARIOS[g_tema];
+    int            forca;              // 0 = apagado
+    int            i, col, u, telhado, beira, canto, fio;      // da coluna escolhida
+    bool           predio;
 
     Fundo(const Lote &lote, const Tema &tema, int f) : l(lote), t(&tema), forca(f) {}
 
@@ -3256,12 +3433,17 @@ struct Fundo {
         i   = x;
         col = l.x - l.xRua + i;
         const uint32_t quadra = sorteio(col / 22, l.y);
-        predio  = col % 22 >= (int)(quadra >> 8 & 3);
+        u       = col % 22;
+        predio  = c->forma == SERRA || u >= (int)(quadra >> 8 & 3);
         telhado = l.chao - l.chao * (int)(20 + quadra % 30) / 100;
+        if (c->forma == PAGODE) telhado += u < 2 || u > 19 ? -1 : u < 4 || u > 17;
+        if (c->forma == SERRA)
+            telhado = l.chao - std::max(2, l.chao * (int)(34 + quadra % 26) / 100 -
+                                               abs(u - 11) * 13 / 10);
         // A luz morre antes do vizinho, senao o lote vira um cartao.
         beira   = std::min({i + 1, l.w - i, 12});
         // A rua tem os cantos redondos, e vai de margem a margem.
-        canto = recuoDaBorda(col, display::telaW() - 2 * R_MARG);
+        canto = recuoDaBorda(col, l.wRua);
         fio   = recuoDaBorda(i, l.w);
     }
 
@@ -3279,15 +3461,27 @@ struct Fundo {
     }
 
     uint16_t cor(int j) const {
-        int r = 13 + 29 * j / l.chao, v = 18 + 29 * j / l.chao, b = 40 + 48 * j / l.chao;
+        // O ceu de papel e em cinco folhas, e nao em degrade.
+        const int fundo = c->forma == SERRA ? j * 5 / l.chao * l.chao / 5 : j;
+        int r = c->ceu[0] + c->ceu[3] * fundo / l.chao;
+        int v = c->ceu[1] + c->ceu[4] * fundo / l.chao;
+        int b = c->ceu[2] + c->ceu[5] * fundo / l.chao;
+        const auto tinta = [&](const uint8_t *k) { r = k[0]; v = k[1]; b = k[2]; };
+        const int  andar  = j - telhado;
+        const bool beiral = c->forma == PAGODE && andar % 9 < 2;
         if (j >= l.chao) {
             r = 18; v = 20; b = 31;
-        } else if (j >= telhado && predio) {
-            const int andar = j - telhado;
-            const bool acesa = col % 6 == 3 && andar % 5 / 2 == 1 &&
-                               sorteio(col, l.y + andar / 5) % 5 == 0;
-            r = acesa ? 77 : 23; v = acesa ? 70 : 27; b = acesa ? 80 : 56;
-            if (g_natal && !andar && !atrasDoTexto(j)) { r = 118; v = 130; b = 172; }
+        } else if (andar >= 0 && predio &&
+                   (c->forma != PAGODE || beiral || (u > 3 && u < 19))) {
+            const bool acesa = col % 6 == 3 && andar % 5 / 2 == 1 && !beiral &&
+                               sorteio(col, l.y + andar / 5) % c->raras == 0;
+            tinta(acesa ? c->janela : c->predio);
+            if (!atrasDoTexto(j)) {
+                if (c->telha[2] && (!andar || (beiral && andar % 9 == 0))) tinta(c->telha);
+                if (c->forma == SERRA && andar > 0 && andar < 5 - (u % 4 > 1) && abs(u - 11) < 4) {
+                    r = 150; v = 154; b = 164;
+                }
+            }
         } else if (j > 1 && j < l.chao * 6 / 10 && !atrasDoTexto(j)) {
             const uint32_t e = sorteio(col, l.y * 512 + j);
             if (e % 200 == 0) {
@@ -3323,15 +3517,10 @@ struct Fundo {
 };
 
 // ---- O que se mexe por tras ----
-// A luz da borda e a neve: cada ponto guarda o que havia atras dele, e o quadro seguinte
+// A luz da borda e o que cai: cada ponto guarda o que havia atras dele, e o quadro seguinte
 // devolve.
 struct Enfeite { uint32_t pos; uint16_t cor, fundo; };
 std::vector<Enfeite> g_enfeites;
-
-// O indice de um ponto da tela no framebuffer, que esta sempre em pe.
-uint32_t posNoQuadro(int x, int y) {
-    return display::retrato() ? y * PANEL_W + x : x * PANEL_W + PANEL_W - 1 - y;
-}
 
 // So pinta se ali ainda estiver o `fundo`: o enfeite passa por tras de tudo.
 void enfeitar(uint16_t *fb, int x, int y, uint16_t cor, uint16_t fundo) {
@@ -3412,6 +3601,27 @@ const Peca GORRO[] = {
     {18, -6, 4, 2, CORPO}, {8, -3, 12, 1, SOMBRA}, {7, -2, 15, 3, REFLEXO},
     {7, 0, 15, 1, OLHO}, {21, -5, 3, 3, REFLEXO}, {21, -3, 3, 1, OLHO}};
 
+// O chapeu de festa.
+const Peca CHAPEU[] = {
+    {9, 0, 13, 1, CORPO}, {10, -2, 11, 2, REFLEXO}, {12, -4, 7, 2, SOMBRA},
+    {13, -5, 5, 1, REFLEXO}, {14, -6, 3, 1, REFLEXO}, {14, -8, 3, 2, CORPO},
+    {13, -7, 1, 1, CORPO}, {17, -7, 1, 1, CORPO}};
+// A faixa na testa, na largura de cada bicho, e as pontas dela ao vento.
+const Peca FAIXA[][2]  = {{{4, 1, 24, 2, CORPO}, {4, 1, 24, 1, REFLEXO}},
+                          {{2, 1, 28, 2, CORPO}, {2, 1, 28, 1, REFLEXO}}};
+const Peca PONTAS[][4] = {
+    {{0, 1, 2, 2, CORPO}, {1, 0, 3, 1, REFLEXO}, {2, 2, 4, 1, CORPO}, {4, 3, 2, 1, CORPO}},
+    {{0, 1, 2, 2, CORPO}, {1, 1, 3, 1, REFLEXO}, {2, 1, 4, 1, CORPO}, {4, 1, 2, 1, CORPO}}};
+// O abafador de orelha, e o cachecol do Claude, que e quem tem pescoco.
+const Peca ABAFADOR[][7] = {
+    {{7, -1, 18, 1, CORPO}, {5, 0, 3, 1, CORPO}, {24, 0, 3, 1, CORPO}, {2, 2, 4, 6, REFLEXO},
+     {26, 2, 4, 6, REFLEXO}, {2, 2, 4, 1, SOMBRA}, {26, 2, 4, 1, SOMBRA}},
+    {{7, -1, 18, 1, CORPO}, {3, 0, 5, 1, CORPO}, {24, 0, 5, 1, CORPO}, {0, 2, 4, 6, REFLEXO},
+     {28, 2, 4, 6, REFLEXO}, {0, 2, 4, 1, SOMBRA}, {28, 2, 4, 1, SOMBRA}}};
+const Peca CACHECOL[] = {
+    {4, 12, 24, 2, CORPO}, {8, 12, 4, 2, REFLEXO}, {16, 12, 4, 2, REFLEXO},
+    {24, 12, 4, 2, REFLEXO}, {7, 14, 4, 3, CORPO}, {7, 15, 4, 1, REFLEXO}};
+
 template <size_t N>
 void drawPecas(Arduino_Canvas *g, int x, int y, int esc, const Peca (&pecas)[N],
                const uint16_t *cores) {
@@ -3426,12 +3636,38 @@ void drawBicho(Arduino_Canvas *g, int x, int y, int esc, const Agent &a, Estado 
     const bool pi = a.agent == "pi";
     // Quem esta no escuro perde um pouco da cor, e quem dorme, mais.
     const int sombra = est == PARADO ? 36 : est == PRONTO ? 18 : 0;
-    const auto gorro = [&](int alto) {
-        if (!g_natal) return;
-        uint16_t c[] = {RGB565(217, 69, 63), RGB565(244, 246, 255), RGB565(165, 47, 48),
-                        NEVE_SOMBRA};
-        for (uint16_t &k : c) k = g_stale ? MUTED : misturar(k, CALCADA, sombra, 100);
-        drawPecas(g, x, y + alto * esc, esc, GORRO, c);
+    // Na Vila de papel ele e um recorte: antes dele, a sombra, um ponto para o lado.
+    static bool recorte = false;
+    if (g_tema == aj::PAPEL && !recorte && (pi || ehClaude(a))) {
+        recorte = true;
+        drawBicho(g, x + 1, y + 1, esc, a, est, passo);
+        recorte = false;
+    }
+    const auto pano = [&](uint16_t c) -> uint16_t {
+        return recorte ? RGB565(24, 20, 26)
+               : g_stale ? MUTED : misturar(c, CALCADA, sombra, 100);
+    };
+    // O que ele usa na cabeca, que esta em `alto`.
+    const auto vestir = [&](int alto) {
+        const int yc = y + alto * esc;
+        if (g_tema == aj::NATAL) {
+            const uint16_t c[] = {pano(RGB565(217, 69, 63)), pano(RGB565(244, 246, 255)),
+                                  pano(RGB565(165, 47, 48)), pano(NEVE_SOMBRA)};
+            drawPecas(g, x, yc, esc, GORRO, c);
+        } else if (g_tema == aj::ANO_NOVO) {
+            const uint16_t c[] = {pano(FESTA[0]), pano(RGB565(224, 74, 142)),
+                                  pano(RGB565(74, 190, 196))};
+            drawPecas(g, x, yc, esc, CHAPEU, c);
+        } else if (g_tema == aj::BRASA) {
+            const uint16_t c[] = {pano(RGB565(150, 22, 44)), pano(RGB565(214, 56, 52))};
+            drawPecas(g, x, yc, esc, FAIXA[pi], c);
+            drawPecas(g, x + (pi ? 30 : 28) * esc, yc, esc, PONTAS[passo], c);
+        } else if (g_tema == aj::PAPEL) {
+            const uint16_t c[] = {pano(FOLHA), pano(RETALHO[2]), pano(RGB565(190, 134, 192))};
+            drawPecas(g, x, yc, esc, ABAFADOR[pi], c);
+            const uint16_t la[] = {pano(RETALHO[0]), pano(FOLHA)};
+            if (!pi && est != PARADO) drawPecas(g, x, yc, esc, CACHECOL, la);
+        }
     };
     if (!pi && !ehClaude(a)) {
         // As outras CLIs nao tem bicho: entram com o icone, que da o pulinho.
@@ -3454,10 +3690,11 @@ void drawBicho(Arduino_Canvas *g, int x, int y, int esc, const Agent &a, Estado 
         for (int i = CORPO; i <= SOMBRA; i++)
             cores[i] = misturar(cores[i], RGB565(43, 53, 84), sombra, 100);
     }
+    if (recorte) for (uint16_t &c : cores) c = pano(c);
     if (est == PARADO) {
         if (pi) drawPecas(g, x, y, esc, PI_DORME, cores);
         else    drawPecas(g, x, y, esc, CLAUDE_DORME, cores);
-        gorro(pi ? 8 : 7);
+        vestir(pi ? 8 : 7);
         return;
     }
 
@@ -3496,10 +3733,14 @@ void drawBicho(Arduino_Canvas *g, int x, int y, int esc, const Agent &a, Estado 
             rect(ex + 2, ey + 1, 1, 1, OLHO);
         } else {
             rect(ex, ey, 2, 4, OLHO);
-            rect(ex, ey, 1, 1, BRILHO);
+            if (g_tema == aj::BRASA)
+                g->fillRect(x + ex * esc, y + (ey + 1) * esc, 2 * esc, 2 * esc,
+                            viva(RGB565(255, 190, 84)));
+            else
+                rect(ex, ey, 1, 1, BRILHO);
         }
     }
-    gorro(1);
+    vestir(1);
 }
 
 // ---- A placa e as etiquetas ----
@@ -3593,19 +3834,49 @@ void drawEtiquetas(Arduino_Canvas *g, const Lote &l, const Agent &a, bool apagad
                  viva(apagada ? RGB565(208, 180, 92) : RGB565(240, 204, 92)));
 }
 
-// No Natal o poste e uma bengala doce, com neve no braco.
+// O poste e a lampada, cada tema com o seu: bengala doce, dourado, bambu com lanterna e
+// madeira. A cor da lampada e sempre a do estado.
 void drawPoste(Arduino_Canvas *g, const Lote &l, const Tema &t, bool lampada, bool luz) {
-    const uint16_t ferro = RGB565(58, 64, 96);
+    static const uint16_t FERRO = RGB565(58, 64, 96);
+    // A cor de baixo e a de cima de cada anel do poste, e a do braco.
+    static const uint16_t PINTURA[aj::TEMAS_TELA][3] = {
+        {}, {FERRO, FERRO, FERRO},
+        {RGB565(233, 237, 248), RGB565(217,  69, 63), FERRO},
+        {RGB565(196, 132,  48), RGB565(255, 206, 92), FERRO},
+        {RGB565( 64,  44,  36), RGB565(150, 112, 74), RGB565(130, 94, 62)},
+        {RGB565(168, 122,  80), RGB565(168, 122, 80), RGB565(146, 104, 68)}};
+    const uint16_t *p = PINTURA[g_tema];
+    const auto cor = [&](uint16_t c) {
+        return c == FERRO ? c : misturar(c, RGB565(27, 33, 62), luz ? 0 : 55, 100);
+    };
     const int x = l.x + l.poste, y = l.y + l.topo;
-    g->fillRect(x, y + 1, 2, l.chao - l.topo - 1, ferro);
-    for (int j = 2; g_natal && j < l.chao - l.topo; j += 2)
-        g->fillRect(x, y + j, 2, std::min(2, l.chao - l.topo - j),
-                    misturar(j / 2 % 2 ? RGB565(233, 237, 248) : RGB565(217, 69, 63),
-                             RGB565(27, 33, 62), luz ? 0 : 55, 100));
-    g->fillRect(x - 9, y, 11, 2, ferro);
+    const uint16_t cl = lampada ? t.lampada : TEMAS[PARADO].lampada;
+    const uint16_t branco = RGB565(255, 246, 230);
+    for (int j = 1; j < l.chao - l.topo; j++) {
+        const bool no = g_tema == aj::BRASA ? j % 7 == 0 : j / 2 % 2;
+        g->drawFastHLine(x, y + j, 2, cor(p[no == (g_tema != aj::BRASA)]));
+    }
+    g->fillRect(x - 9, y, 11, 2, cor(p[2]));
     drawMonte(g, x - 9, y, 11, 1, !luz);
-    g->fillRect(x - 10, y + 2, 8, 2, lampada ? t.lampada : TEMAS[PARADO].lampada);
-    if (luz) g->fillRect(x - 9, y + 4, 6, 1, RGB565(255, 246, 230));
+    if (g_tema == aj::BRASA) {
+        const uint16_t aro = RGB565(50, 20, 24);
+        g->fillRoundRect(x - 10, y + 2, 8, 7, 2, cl);
+        g->drawFastHLine(x - 8, y + 2, 4, aro);
+        g->drawFastHLine(x - 8, y + 8, 4, aro);
+        if (luz) g->fillRect(x - 7, y + 4, 2, 3, branco);
+        return;
+    }
+    if (g_tema == aj::PAPEL) {
+        for (int k = 0; k < 3; k++) g->drawFastHLine(x - 8 - k, y + 2 + k, 4 + 2 * k, cl);
+        if (luz) g->drawFastHLine(x - 8, y + 5, 4, branco);
+        return;
+    }
+    if (g_tema == aj::ANO_NOVO) {          // a estrela na ponta
+        g->fillRect(x, y - 3, 2, 2, cor(RGB565(255, 232, 160)));
+        g->drawFastHLine(x - 1, y - 2, 4, cor(RGB565(255, 232, 160)));
+    }
+    g->fillRect(x - 10, y + 2, 8, 2, cl);
+    if (luz) g->fillRect(x - 9, y + 4, 6, 1, branco);
 }
 
 // O que um agente desenha no lote dele, por cima do fundo. `soAnda` e o quadro de
@@ -3629,8 +3900,9 @@ void drawAgente(Arduino_Canvas *g, Fundo &f, const Agent &a, bool soAnda) {
                                  : est == PARADO ? misturar(verde, CALCADA, 42, 100) : FG);
 
     if (soAnda) {
-        // O gorro passa da cabeca.
-        const int alto = std::max(0, std::min(l.topo, l.chao - (g_natal ? 30 : 23) * l.esc));
+        // O que ele veste passa da cabeca.
+        const int altura = (g_tema == aj::NORMAL ? 23 : 30) * l.esc;
+        const int alto = std::max(0, std::min(l.topo, l.chao - altura));
         const int x0 = std::min(2, l.bicho);
         f.pintar(g, x0, alto, l.poste + 2 - x0, l.chao - alto);
         f.pintar(g, xTempo, yTempo, wTempo, 14);
@@ -3730,7 +4002,11 @@ void drawLua(Arduino_Canvas *g, int cx, int cy, int r) {
     for (int dy = -r; dy <= r; dy++)
         for (int dx = -r; dx <= r; dx++) {
             const float mx = dx - r * 0.6f, my = dy + r * 0.36f;
-            if (dx * dx + dy * dy <= r * (r + 0.6f) && mx * mx + my * my > r * r * 0.78f)
+            if (dx * dx + dy * dy > r * (r + 0.6f)) continue;
+            if (g_tema == aj::BRASA)
+                g->drawPixel(cx + dx, cy + dy, viva(misturar(
+                    RGB565(255, 176, 92), RGB565(196, 60, 40), (dy + r) * 50 / r, 100)));
+            else if (mx * mx + my * my > r * r * 0.78f)
                 g->drawPixel(cx + dx, cy + dy, viva(RGB565(240, 236, 216)));
         }
 }
@@ -3769,21 +4045,38 @@ void drawSessoes(Arduino_Canvas *g, const Status &s) {
 }
 
 // ---- O enfeite que se mexe ----
-// A neve caindo, o treno no rodape e as luzes do cabecalho, so na tela nova.
-bool g_neva = false;             // a tela no ar e a que neva
+// O que cai, quem cruza o rodape e o varal do cabecalho, so na tela nova.
+bool g_neva = false;             // a tela no ar tem enfeite se mexendo
 
-// Um varal de luzes pendurado em `y`. Piscando, so troca a cor do que ja e luz: a neve do
-// anel, que passa na frente, fica.
+const Peca LUVA[]  = {{1, 1, 5, 4, CORPO}, {6, 3, 2, 3, CORPO}, {1, 5, 5, 2, REFLEXO}};
+const Peca MEIA[]  = {{1, 1, 3, 6, CORPO}, {1, 6, 6, 3, CORPO}, {1, 1, 3, 1, REFLEXO}};
+const Peca TOUCA[] = {{1, 2, 6, 2, CORPO}, {0, 4, 8, 2, CORPO}, {3, 0, 2, 2, REFLEXO},
+                      {0, 6, 8, 1, REFLEXO}};
+const Peca TIRA[]  = {{0, 0, 3, 3, CORPO}, {2, 3, 3, 3, CORPO}, {0, 6, 3, 3, CORPO},
+                      {2, 9, 3, 2, CORPO}};
+
+// O que pende de um fio em `y`: luzes, bandeirinhas com o ano, lanternas ou a roupa de
+// inverno. So as luzes piscam, e piscando so troca a cor do que ja e luz: a neve do anel,
+// que passa na frente, fica.
 void drawVaral(Arduino_Canvas *g, int y, bool pisca) {
+    if (g_tema == aj::NORMAL || (pisca && g_tema != aj::NATAL)) return;
     static const uint16_t LUZES[] = {RGB565(255, 111, 105), RGB565(255, 209, 102),
                                      RGB565( 95, 208, 138), RGB565(111, 184, 255)};
+    static const uint16_t FIOS[aj::TEMAS_TELA] = {
+        0, 0, RGB565(58, 69, 104), RGB565(120, 100, 70), RGB565(150, 118, 78), FOLHA_SOMBRA};
     uint16_t *fb = g->getFramebuffer();
     const int larg = display::telaW() - 2 * R_MARG, vaos = larg / 37;
-    for (int i = 0; !pisca && i < larg; i++) {
+    const auto fio = [&](int i) {
         const int u = i * vaos % larg;
-        g->drawPixel(R_MARG + i, y + 10 * u / larg * (larg - u) / larg, RGB565(58, 69, 104));
+        return y + 10 * u / larg * (larg - u) / larg;
+    };
+    for (int i = 0; !pisca && i < larg; i++) {
+        g->drawPixel(R_MARG + i, fio(i), FIOS[g_tema]);
+        if (g_tema == aj::BRASA)           // a corda e torcida
+            g->drawPixel(R_MARG + i, fio(i) + 1,
+                         i / 2 % 2 ? RGB565(96, 70, 46) : RGB565(206, 170, 116));
     }
-    for (int n = 0; n < vaos * 3; n++) {
+    for (int n = 0; g_tema == aj::NATAL && n < vaos * 3; n++) {
         const int x = R_MARG + larg * n / (vaos * 3) + larg / (vaos * 6);
         const uint16_t cor = LUZES[n % 4], fraca = misturar(BG, cor, 30, 100);
         const bool acesa = (millis() / 700 + n) % 2;
@@ -3792,9 +4085,46 @@ void drawVaral(Arduino_Canvas *g, int y, bool pisca) {
             if (!pisca || p == cor || p == fraca) p = acesa ? cor : fraca;
         }
     }
+    const auto ponto = [&](int n, int quantos) { return larg * (2 * n + 1) / (2 * quantos); };
+    if (g_tema == aj::ANO_NOVO) {
+        const int meio = display::retrato() ? 132 : 198;      // entre os dois aneis
+        for (int n = 0; n < vaos * 4; n++) {
+            const int i = ponto(n, vaos * 4), x = R_MARG + i;
+            for (int j = 0; abs(x - meio) >= 36 && j < 5; j++)
+                g->drawFastHLine(x - 2 + j / 2, fio(i) + 1 + j, 5 - j / 2 * 2, FESTA[n % 4]);
+        }
+        // Em dezembro, o ano que vem. Sem hora, nao ha ano para escrever.
+        struct tm tm;
+        if (!calendarioDe(hora::agoraLocal(), tm)) return;
+        const std::string ano = std::to_string(1900 + tm.tm_year + (tm.tm_mon == 11));
+        g->setTextSize(1);
+        for (int k = 0; k < 4; k++) {
+            const int x = meio - 31 + k * 16, yp = fio(x - R_MARG) + 1 + k % 2;
+            g->fillRect(x, yp, 14, 13, FESTA[k % 2 ? 3 : 0]);
+            g->drawFastHLine(x + 1, yp + 13, 12, misturar(FESTA[0], BG, 50, 100));
+            escreverNegrito(g, x + 4, yp + 3, ano.substr(k, 1), RGB565(44, 20, 52));
+        }
+    }
+    for (int n = 0; g_tema == aj::BRASA && n < vaos; n++) {
+        const int i = ponto(n, vaos), x = R_MARG + i, yp = fio(i) + 2;
+        static const uint16_t PAPEL[] = {RGB565(238, 228, 214)};
+        if (n % 2) { drawPecas(g, x - 2, yp, 1, TIRA, PAPEL); continue; }
+        g->fillRoundRect(x - 4, yp + 1, 9, 8, 2, RGB565(226, 72, 48));
+        g->drawFastHLine(x - 2, yp, 5, RGB565(60, 20, 24));
+        g->drawFastHLine(x - 2, yp + 9, 5, RGB565(60, 20, 24));
+        g->fillRect(x - 1, yp + 3, 3, 4, RGB565(255, 206, 128));
+    }
+    for (int n = 0; g_tema == aj::PAPEL && n < vaos * 2; n++) {
+        const int i = ponto(n, vaos * 2), x = R_MARG + i - 3, yp = fio(i);
+        const uint16_t c[] = {RETALHO[n % 3], n % 3 ? FOLHA : misturar(RETALHO[0], BG, 45, 100)};
+        if (n % 3 == 0)      drawPecas(g, x, yp, 1, LUVA, c);
+        else if (n % 3 == 1) drawPecas(g, x, yp, 1, MEIA, c);
+        else                 drawPecas(g, x, yp, 1, TOUCA, c);
+        g->drawFastVLine(x + 3, yp - 1, 3, RGB565(196, 150, 92));      // o pregador
+    }
 }
 
-// O Claude de treno, com duas renas, cruzando o rodape deitado a partir da turma.
+// Quem cruza o rodape deitado, a partir da turma: o Claude de treno, com duas renas.
 enum { PELE, PELE_LUZ, PRETO, BRANCO, VERMELHO, VINHO, OURO, RENA_, CHIFRE, CORDA, NARIZ };
 const Peca TRENO[] = {
     {4, 1, 7, 2, VERMELHO}, {10, 2, 3, 1, VERMELHO}, {12, 2, 2, 2, BRANCO},
@@ -3808,23 +4138,67 @@ const Peca RENA[] = {
     {9, 3, 1, 1, CHIFRE}, {0, 12, 1, 2, CHIFRE}, {2, 12, 1, 2, CHIFRE},
     {5, 12, 1, 2, CHIFRE}, {7, 12, 1, 2, CHIFRE}};
 
-void passarTreno(uint16_t *fb) {
+// O Claude em cima de um foguete; correndo, com a faixa na testa; e no bondinho.
+const Peca FOGUETE[] = {
+    {15, 0, 5, 1, OURO}, {13, 1, 9, 1, VERMELHO}, {15, 4, 1, 2, PRETO}, {19, 4, 1, 2, PRETO},
+    {12, 2, 11, 1, PELE_LUZ}, {12, 2, 11, 7, PELE}, {31, 10, 2, 4, OURO}, {33, 11, 2, 2, OURO},
+    {11, 9, 4, 6, BRANCO}, {19, 9, 4, 6, BRANCO}, {27, 9, 4, 6, BRANCO},
+    {7, 9, 24, 6, VERMELHO}, {3, 7, 4, 2, VINHO}, {3, 15, 4, 2, VINHO}, {3, 10, 4, 4, VINHO}};
+const Peca CORREDOR[] = {
+    {5, 7, 1, 2, OURO}, {9, 7, 1, 2, OURO}, {0, 4, 11, 1, VERMELHO}, {0, 5, 11, 1, VINHO},
+    {-3, 4, 3, 1, VERMELHO}, {-6, 5, 4, 1, VERMELHO}, {0, 3, 11, 1, PELE_LUZ}, {0, 6, 11, 6, PELE}};
+const Peca BONDINHO[] = {
+    {11, 1, 1, 3, CORDA}, {8, 7, 1, 2, PRETO}, {13, 7, 1, 2, PRETO}, {5, 6, 13, 1, PELE_LUZ},
+    {5, 7, 13, 5, PELE}, {2, 4, 19, 1, BRANCO}, {3, 5, 17, 7, CHIFRE}, {4, 13, 15, 1, BRANCO},
+    {1, 5, 21, 11, OURO}, {1, 16, 21, 1, RENA_}};
+
+void passarAlguem(uint16_t *fb) {
     static const uint16_t CORES[] = {
         RGB565(224, 127,  93), RGB565(246, 166, 132), RGB565( 32,  18,  15),
         RGB565(244, 246, 255), RGB565(217,  69,  63), RGB565(165,  47,  48),
         RGB565(242, 193,  78), RGB565(185, 138,  90), RGB565(138,  99,  60),
         RGB565(107,  90,  74), RGB565(255,  77,  71)};
-    const int LARG = 58, ini = 16 + clawd::crewW(), volta = SCREEN_W - ini + LARG;
-    const int x = ini - LARG + (int)(millis() % 11000) * volta / 11000;
+    // Quanto cada um ocupa, com o rastro, e em quantos ms atravessa.
+    static const struct { int larg, ms; } QUEM[aj::TEMAS_TELA] = {
+        {}, {}, {58, 11000}, {60, 7600}, {36, 6800}, {26, 14000}};
+    const int LARG = QUEM[g_tema].larg, ini = 16 + clawd::crewW();
+    const int volta = SCREEN_W - ini + LARG, agora = millis() % QUEM[g_tema].ms;
+    const int x = ini - LARG + agora * volta / QUEM[g_tema].ms;
     const int y = 269 + millis() / 500 % 2;
-    // O de cima primeiro: cada ponto fica com quem chegou antes.
-    const auto peca = [&](int ox, const Peca &p) {
-        for (int i = 0; i < p.w; i++)
-            for (int j = 0; j < p.h; j++) {
-                const int px = x + ox + p.x + i;
-                if (px >= ini && px < SCREEN_W) enfeitar(fb, px, y + p.y + j, CORES[p.cor], BG);
-            }
+    const auto ponto = [&](int px, int py, uint16_t cor) {
+        if (px >= ini && px < SCREEN_W) enfeitar(fb, px, py, cor, BG);
     };
+    // O de cima primeiro: cada ponto fica com quem chegou antes. `some` o apaga, em %.
+    const auto peca = [&](int ox, const Peca &p, int some = 0) {
+        for (int i = 0; i < p.w; i++)
+            for (int j = 0; j < p.h; j++)
+                ponto(x + ox + p.x + i, y + p.y + j, misturar(CORES[p.cor], BG, some, 100));
+    };
+    if (g_tema == aj::ANO_NOVO) {
+        for (const Peca &p : FOGUETE) peca(24, p);
+        for (int k = 0; k < 26; k++) {     // as faiscas, mais frias quanto mais longe
+            const uint32_t s = sorteio(k, millis() / 90);
+            const int d = s % 30;
+            if ((int)(s >> 5) % 100 < 100 - d * 5 / 2)
+                ponto(x + 26 - d, y + 11 + (int)(s >> 8) % (3 + d / 4) - d / 8,
+                      d < 8 ? RGB565(255, 246, 214) : d < 16 ? FESTA[0] : RGB565(255, 140, 62));
+        }
+        return;
+    }
+    if (g_tema == aj::BRASA) {             // ele deixa dois vultos atras
+        for (int k = 0; k < 3; k++) {
+            for (const Peca &p : CORREDOR) peca(25 - 10 * k, p, k ? 50 + 15 * k : 0);
+            const int8_t passada = millis() / 110 % 3;
+            peca(25 - 10 * k, {(int8_t)(1 - passada), 12, 2, 3, CHIFRE}, k ? 50 + 15 * k : 0);
+            peca(25 - 10 * k, {(int8_t)(8 + passada), 12, 2, 3, CHIFRE}, k ? 50 + 15 * k : 0);
+        }
+        return;
+    }
+    if (g_tema == aj::PAPEL) {
+        for (const Peca &p : BONDINHO) peca(0, p);
+        for (int i = ini; i < SCREEN_W; i++) ponto(i, y, RGB565(120, 116, 110));
+        return;
+    }
     for (const Peca &p : TRENO) peca(0, p);
     peca(44, {11, 7, 1, 1, NARIZ});
     peca(28, {11, 7, 1, 1, CHIFRE});
@@ -3847,18 +4221,39 @@ const Alvo CALMA_EM_PE[] = {
     {244, 138, 66, 36}, {56, 206, 34, 11}, {238, 206, 28, 11}, {110, 458, 100, 18},
     {220, 458, 90, 18}};
 
-// Tres camadas: longe e fraca, perto, e os flocos grandes. O lugar de cada floco sai do
-// relogio, sem estado nenhum: um quadro perdido nao o atrasa.
+// Os seis losangos da iris, uma volta a cada 24 s.
+void girarIris(uint16_t *fb) {
+    for (const Iris &o : g_iris) {
+        const float meio = o.r2 > 40 ? o.r2 - 5.5f : o.r2 - 3.5f;
+        const int   lado = o.r2 > 40 ? 4 : 2;
+        for (int n = 0; n < 6; n++) {
+            const float a = (millis() % 24000 / 4000.0f + n) * (float)M_PI / 3;
+            const int ci = lroundf(meio * cosf(a)), cj = lroundf(meio * sinf(a));
+            for (int dj = -lado; dj <= lado; dj++)
+                for (int di = -lado; di <= lado; di++) {
+                    const int m = abs(di) + abs(dj);
+                    const uint16_t atras = corDaIris(ci + di, cj + dj, o.r2);
+                    if (m <= lado && atras != BG)
+                        enfeitar(fb, o.cx + ci + di, o.cy + cj + dj,
+                                 m < 2 ? RGB565(255, 206, 128) : RGB565(20, 6, 12), atras);
+                }
+        }
+    }
+}
+
+// O que cai, ou sobe, atras de tudo. O lugar de cada um sai do relogio, sem estado nenhum:
+// um quadro perdido nao o atrasa.
 void nevar(Arduino_Canvas *g, std::vector<Fundo> &fundos) {
-    static const struct { int vel, quantos, lado; uint16_t cor; } CAMADAS[] = {
-        {55, 30, 1, RGB565(76, 90, 138)}, {90, 16, 1, RGB565(169, 186, 223)},
-        {140, 9, 2, NEVE}};          // decimos de px/s, e flocos por 10 mil px
     uint16_t *fb = g->getFramebuffer();
     const bool emPe = display::retrato();
     const int  W = display::telaW(), H = display::telaH();
-    if (!emPe && !g_stale && clawd::crewW()) passarTreno(fb);
+    // O papel anda aos pulos, como em animacao quadro a quadro.
+    const uint32_t t = g_tema == aj::PAPEL ? millis() / 260 * 260 : millis();
+    if (!emPe && !g_stale && clawd::crewW()) passarAlguem(fb);
+    girarIris(fb);
 
     const auto cair = [&](int x, int y, uint16_t cor) {
+        if (x < 0 || x >= W || y < 0 || y >= H) return;
         for (Fundo &f : fundos) {
             const int i = x - f.l.x, j = y - f.l.y;
             if (i < 0 || i >= f.l.w || j < 0 || j >= f.l.h) continue;
@@ -3870,35 +4265,737 @@ void nevar(Arduino_Canvas *g, std::vector<Fundo> &fundos) {
             if (dentro(a, x, y)) return;
         enfeitar(fb, x, y, cor, BG);
     };
-    for (int c = 0; c < 3; c++) {
-        const auto &m = CAMADAS[c];
-        const int desceu = (uint64_t)millis() * m.vel / 10000 % H;
-        for (int n = W * H / 10000 * m.quantos; n--;) {
-            const uint32_t h = sorteio(n, c);
-            const int x = (h & 0xFFFF) % (W - 2) + (c && (millis() / 1700 + n) % 2);
-            const int y = ((h >> 16) + desceu) % H;
-            for (int k = 0; k < m.lado * m.lado; k++)
-                cair(x + k % m.lado, (y + k / m.lado) % H, m.cor);
+    // Uma camada: a velocidade em decimos de px/s (negativa sobe), e quantos por 100 mil px.
+    const auto camada = [&](int vel, int quantos, int semente, auto &&desenhar) {
+        const int andou = (uint64_t)t * abs(vel) / 10000 % H;
+        for (int n = W * H / 10000 * quantos / 10; n--;) {
+            const uint32_t h = sorteio(n, semente);
+            const int y = ((h >> 16) + andou) % H;
+            desenhar((int)((h & 0xFFFF) % (W - 2)), vel > 0 ? y : H - 1 - y, n);
+        }
+    };
+    const auto desvio = [&](int n) { return (int)(t / 1700 + n) % 2; };
+    const auto onda   = [&](int n, int px, float ms) { return (int)lroundf(px * sinf(t / ms + n)); };
+    switch (g_tema) {
+    case aj::NATAL:          // longe e fraca, perto, e os flocos grandes
+        camada(55, 300, 0, [&](int x, int y, int) { cair(x, y, RGB565(76, 90, 138)); });
+        camada(90, 160, 1, [&](int x, int y, int n) { cair(x + desvio(n), y, RGB565(169, 186, 223)); });
+        camada(140, 90, 2, [&](int x, int y, int n) {
+            for (int k = 0; k < 4; k++) cair(x + desvio(n) + k % 2, (y + k / 2) % H, NEVE);
+        });
+        break;
+    case aj::ANO_NOVO:       // poeira de ouro, e o confete virando no ar
+        camada(40, 160, 0, [&](int x, int y, int n) {
+            cair(x, y, (t / 300 + n) % 4 ? RGB565(112, 86, 52) : RGB565(214, 164, 82));
+        });
+        camada(120, 80, 1, [&](int x, int y, int n) {
+            const int giro = (t / 180 + n) % 4, em = giro == 2;
+            cair(x + em, y, FESTA[n % 4]);
+            cair(x + em + (giro % 2 == 0), y + giro % 2, FESTA[n % 4]);
+        });
+        break;
+    case aj::BRASA:          // fagulhas subindo, e algumas folhas caindo
+        camada(-70, 130, 0, [&](int x, int y, int n) {
+            cair(x + onda(n, 2, 600), y, y > H * 2 / 5 ? RGB565(168, 58, 36) : RGB565(92, 32, 34));
+        });
+        camada(-130, 70, 1, [&](int x, int y, int n) {
+            x += onda(n, 3, 500);
+            cair(x, y, (t / 150 + n) % 3 ? RGB565(255, 140, 62) : RGB565(255, 206, 128));
+            if (n % 3 == 0) cair(x, y + 1, RGB565(196, 60, 40));
+        });
+        camada(95, 22, 3, [&](int x, int y, int n) {
+            static const int8_t FOLHAS[2][6][2] = {
+                {{1, 0}, {0, 1}, {1, 1}, {2, 1}, {1, 2}, {2, 0}},
+                {{0, 0}, {1, 1}, {0, 1}, {2, 1}, {1, 2}, {0, 2}}};
+            x += onda(n, 6, 900);
+            for (const auto &p : FOLHAS[(t / 380 + n) % 2])
+                cair(x + p[0], y + p[1], n % 2 ? RGB565(206, 44, 48) : RGB565(150, 26, 44));
+        });
+        break;
+    case aj::PAPEL:          // picado de papel, de tres tamanhos
+        camada(50, 140, 0, [&](int x, int y, int) { cair(x, y, RGB565(92, 98, 116)); });
+        camada(95, 90, 1, [&](int x, int y, int n) {
+            const int vira = (t / 520 + n) % 2;
+            cair(x, y, RGB565(188, 184, 172));
+            cair(x + vira, y + 1 - vira, RGB565(188, 184, 172));
+        });
+        camada(140, 50, 2, [&](int x, int y, int n) {
+            static const int8_t PICADO[3][5][2] = {{{0, 0}, {1, 0}, {0, 1}, {1, 1}, {2, 1}},
+                                                   {{1, 0}, {0, 1}, {1, 1}, {2, 0}, {1, 2}},
+                                                   {{0, 0}, {1, 0}, {2, 0}, {1, 1}, {2, 1}}};
+            for (const auto &p : PICADO[(t / 520 + n) % 3]) cair(x + p[0], y + p[1], FOLHA);
+        });
+        break;
+    }
+    if (g_tema != aj::ANO_NOVO) return;
+
+    // Os fogos: nos vaos da tela deitada e, em pe, tambem no ceu de cada lote.
+    struct Fogo { int x, y, raio, chao; };
+    std::vector<Fogo> fogos;
+    if (emPe) {
+        fogos = {{160, 190, 11, 206}, {300, 125, 13, 206}};
+        for (const Fundo &f : fundos)
+            fogos.push_back({f.l.x + f.l.w - 26, f.l.y + 26, 20, f.l.y + f.l.chao});
+    } else {
+        fogos = {{198, 80, 19, 190}, {424, 74, 24, 190}, {198, 166, 17, 200},
+                 {424, 166, 20, 200}, {28, 62, 15, 120}, {250, 182, 13, 202}};
+    }
+    for (size_t n = 0; n < fogos.size(); n++) {
+        const Fogo &o = fogos[n];
+        const uint32_t ciclo = 2300 + n % 3 * 400, quando = t + n * 1130;
+        const uint32_t s = sorteio(n, quando / ciclo);
+        const float u = (quando % ciclo) / (float)ciclo;
+        const int x = o.x + (int)(s % 9) - 4, y = o.y + (int)((s >> 5) % 7) - 3;
+        if (u < 0.22f) {                   // subindo
+            const int yr = o.chao + (y - o.chao) * u / 0.22f;
+            for (int k = 0; k < 5; k++)
+                cair(x, yr + k, misturar(RGB565(255, 232, 160), BG, k * 20, 100));
+            continue;
+        }
+        const float e = (u - 0.22f) / 0.7f;
+        if (e >= 1) continue;
+        const float q = o.raio * (1 - powf(1 - e, 2.4f));
+        const int   fim = e > 0.6f ? (e - 0.6f) * 187 : 0;      // apagando, em %
+        for (int k = 0; k < 25; k++) {     // 16 pontas por fora e 9 por dentro
+            const bool fora = k < 16;
+            const float a = (fora ? k / 16.0f : (k - 15.5f) / 9) * 2 * (float)M_PI;
+            const float c = cosf(a), sn = sinf(a);
+            for (int j = 0; j < 6; j++) {
+                const float d = q * (fora ? 1 : 0.52f) - j * (1.1f - e * 0.4f);
+                if (d < 1 || (e > 0.72f && (k * 3 + j + t / 120) % 3 == 0)) continue;
+                cair(lroundf(x + d * c), lroundf(y + d * sn + e * e * o.raio * 0.3f),
+                     misturar(misturar(FESTA[(fora ? s : s >> 3) % 4], BG, j * 15, 100), BG,
+                              fim, 100));
+            }
         }
     }
 }
 
-// O Natal da tela nova inteira, no fim do desenho completo dela.
-void drawNatal(Arduino_Canvas *g, const Status &s) {
-    if (!g_natal) return;
+// O que se mexe na tela nova, no fim do desenho completo dela.
+void drawEnfeites(Arduino_Canvas *g, const Status &s) {
+    if (g_tema == aj::NORMAL) return;
     g_neva = true;
     std::vector<Fundo> fundos = Bairro(s, display::retrato()).fundos(s);
     nevar(g, fundos);
 }
 
+// ====================================================================
+//  OS TEMAS DE TELA PROPRIA (Pulso, Holograma e Matriz LED)
+// ====================================================================
+//
+// Pouca coisa na tela, e cada um com uma ideia so. O dado e o lugar dele sao os da tela de
+// sempre; saem a turma, a rua, o modelo e o esforco, e o estado fica com a cor e com o
+// bicho. O desenho completo monta o que e parado; `animarPropria` refaz o resto.
+//
+// No PULSO uma linha so atravessa os agentes, e a forma dela em cada trecho e o estado.
+// No HOLOGRAMA os bichos sao luz projetada. Na MATRIZ tudo que e grande e feito de LED.
+struct Tinta { uint16_t fundo, texto, fraca, trilho; };
+const Tinta TINTAS[] = {
+    {RGB565( 8, 12, 16), RGB565(235, 238, 242), RGB565(132, 142, 160), RGB565(40, 46, 58)},
+    {RGB565( 4, 12, 20), RGB565(158, 228, 255), RGB565( 92, 142, 168), RGB565(24, 44, 62)},
+    {RGB565( 6,  7,  9), RGB565(235, 238, 242), RGB565(150, 156, 168), RGB565(40, 44, 54)}};
+const Tinta &tinta() { return TINTAS[g_propria - aj::PULSO]; }
+
+// A luz de cada Estado.
+uint16_t luzDe(Estado e) {
+    static const uint16_t LUZ[] = {RGB565(250, 160,  88), RGB565(248,  92,  88),
+                                   RGB565( 84, 212, 134), RGB565(104, 116, 148)};
+    return viva(LUZ[e]);
+}
+
+std::string tempoDe(const Agent &a, Estado e) {
+    return formatTurno(e == RODA || e == ESPERA ? a.turnoS : a.stateAgeS);
+}
+
+void centrar(Arduino_Canvas *g, int cx, int y, const std::string &t, uint16_t cor, int corpo) {
+    g->setTextSize(corpo);
+    escrever(g, cx - ((int)t.size() * 6 - 1) * corpo / 2, y, t, cor);
+    g->setTextSize(1);
+}
+
+// Na DejaVu, que posiciona pela base. `cx` < 0 alinha a esquerda em -cx.
+void escreverDeja(Arduino_Canvas *g, int cx, int base, const std::string &t, uint16_t cor) {
+    const int x = cx < 0 ? -cx : cx - larguraDejaVu(g, t) / 2;
+    g->setFont(&DejaVuSans7pt7b);
+    escrever(g, x, base, t, cor);
+    g->setFont();
+}
+
+// O aviso do rodape. O "ha 5s" de quando vai tudo bem fica de fora; o resto, nao.
+std::string avisoProprio(const Status &s, int staleSeconds) {
+    if (staleSeconds <= 0 && !s.hooksEngine && !s.viaSlave) return "";
+    const std::string t = textoVetustez(s, staleSeconds, g_motivo, display::retrato());
+    return t.size() > 18 ? textoVetustezCurto(s, staleSeconds) : t;
+}
+
+// Quem esta em cada lugar. Ha um lugar a mais que gente quando sobrou agente.
+struct Lugares {
+    std::vector<int>  quem;
+    std::vector<Alvo> onde;
+    int               sobra;
+    explicit Lugares(const Status &s)
+        : quem(grupos::agentesEmCena(s.agents, LUGARES_MAX)),
+          onde(lugaresDosAgentes((int)s.agents.size(), display::retrato())),
+          sobra((int)s.agents.size() - (int)quem.size()) {}
+};
+
+// O nome, o contexto como um sublinhado, e o tempo.
+void drawRotulo(Arduino_Canvas *g, const Alvo &v, int y, const Agent &a, Estado e) {
+    const Tinta &c = tinta();
+    const int cx = v.x + v.w / 2, larg = std::min(v.w - 14, 70);
+    const uint16_t luz = luzDe(e);
+    std::string nome = a.repo.empty() ? "-" : a.repo.substr(0, (v.w - 4) / 7);
+    for (char &k : nome) k = toupper((unsigned char)k);
+    escreverNegrito(g, cx - (int)nome.size() * 7 / 2, y, nome,
+                    viva(a.novo ? LARANJA : deFora(a) ? RGB565(190, 166, 240)
+                         : e == PARADO ? misturar(c.texto, c.fundo, 38, 100) : c.texto));
+    g->drawFastHLine(cx - larg / 2, y + 11, larg, misturar(luz, c.fundo, 74, 100));
+    if (a.hasContext && a.contextPct > 0)
+        g->fillRect(cx - larg / 2, y + 10, std::max(2, larg * std::min(a.contextPct, 100) / 100),
+                    2, misturar(luz, c.fundo, e == PARADO ? 40 : 0, 100));
+    const uint16_t doHolo = misturar(luz, FG, 38, 100);
+    drawTempo(g, v.x, y + 17, v.w, tempoDe(a, e),
+              e == PARADO ? misturar(c.texto, c.fundo, 52, 100)
+              : g_propria == aj::HOLOGRAMA || e == PRONTO ? doHolo : viva(FG), true);
+}
+
+// ---- O Pulso ----
+// A altura da linha no ponto `x` do trecho: onda em quem roda, disparo em quem espera.
+float pulsoEm(const Alvo &v, Estado e, int x) {
+    if (g_stale || e == PRONTO || e == PARADO) return 0;
+    const float u = (x - v.x) / (float)v.w, calma = sinf((float)M_PI * u);
+    if (e == RODA)
+        return calma * 4.5f * sinf(x / 7.0f - millis() % 1068 * 2 * (float)M_PI / 1068);
+    const float f = fmodf(u * 3 + 1 - millis() % 900 / 900.0f, 1);
+    return calma * (f < 0.08f ? -125 * f
+                    : f < 0.20f ? -10 + 183 * (f - 0.08f)
+                    : f < 0.30f ? 12 - 120 * (f - 0.20f) : 0);
+}
+
+// Um trecho da linha, com o halo. `luz` e onde esta o ponto claro que a percorre.
+void drawPulso(Arduino_Canvas *g, const Alvo &v, int y0, Estado e, int luz) {
+    uint16_t *fb = g->getFramebuffer();
+    const uint16_t cor = luzDe(e), fio = misturar(cor, FG, 18, 100);
+    if (e == PARADO) {
+        for (int x = v.x; x < v.x + v.w; x += 6)
+            g->drawFastHLine(x, y0, 3, misturar(cor, tinta().fundo, 48, 100));
+        return;
+    }
+    int antes = y0 + lroundf(pulsoEm(v, e, v.x));
+    for (int x = v.x; x < v.x + v.w; x++) {
+        const int y = y0 + lroundf(pulsoEm(v, e, x));
+        const int de = std::min(y, antes), h = abs(y - antes) + 2;
+        antes = y;
+        for (int d = 1; d < 7; d++)
+            for (int yy : {de - d, de + h - 1 + d}) {
+                uint16_t &p = fb[posNoQuadro(x, yy)];
+                p = misturar(p, cor, 30 - 4 * d, 100);
+            }
+        const int perto = luz - x;
+        g->drawFastVLine(x, de, h, perto >= 0 && perto < 46
+                                       ? misturar(fio, RGB565(255, 252, 244), 100 - 2 * perto, 100)
+                                       : fio);
+    }
+}
+
+// ---- O Holograma ----
+// O bicho e desenhado como sempre e depois relido: cada ponto dele vira uma linha de luz na
+// cor do estado, mais forte no contorno, e o olho vira vazio.
+void drawHolograma(Arduino_Canvas *g, int cx, int chao, int esc, const Agent &a, Estado e,
+                   uint16_t fundo) {
+    const uint16_t luz = luzDe(e);
+    const bool ligado = e != PARADO && !g_stale;
+    uint16_t *fb = g->getFramebuffer();
+    for (int j = 0; ligado && j < 16 * esc; j++) {       // o cone que sai do emissor
+        const float m = 10 * esc + j * 0.35f;
+        for (int x = -(int)m; x <= m; x++)
+            if ((x + j) % 2 == 0)
+                g->drawPixel(cx + x, chao - 3 - j,
+                             misturar(fundo, luz, 46 * (1 - j / (16.0f * esc)) *
+                                                      (1 - x * x / (m * m)), 100));
+    }
+
+    const int w = 36 * esc, h = 25 * esc, x0 = cx - 17 * esc, y0 = chao - 6 - 24 * esc;
+    static std::vector<uint16_t> atras, caixa;
+    atras.resize(w * h); caixa.resize(w * h);
+    const auto em = [&](int i, int j) -> uint16_t & { return fb[posNoQuadro(x0 + i, y0 + j)]; };
+    for (int k = 0; k < w * h; k++) atras[k] = em(k % w, k / w);
+    // Num fundo de cor impossivel, para saber o que e bicho.
+    const uint16_t VAZIO = 0x0821;
+    g->fillRect(x0, y0, w, h, VAZIO);
+    const bool passo = ligado && millis() / (e == RODA ? 300 : 550) % 2;
+    drawBicho(g, cx - 16 * esc, chao - 6 - 22 * esc, esc, a, e, passo);
+    for (int k = 0; k < w * h; k++) {
+        const uint16_t p = em(k % w, k / w);
+        const int clara = ((p >> 11) * 24 + (p >> 5 & 63) * 24 + (p & 31) * 8) / 10;
+        caixa[k] = p == VAZIO || clara < 45 || clara > 235 ? 0 : std::max(1, clara);
+    }
+    const int varre = h - (int)(millis() / 14 % (h + 60));       // a faixa que sobe
+    for (int j = 0; j < h; j++) {
+        // Esperando, a imagem falha de vez em quando.
+        const int falha = e == ESPERA && ligado && millis() / 90 % 11 < 2 && j / esc % 7 < 2
+                              ? esc : 0;
+        for (int i = 0; i < w; i++) {
+            const int de = i - falha, k = j * w + de;
+            uint16_t cor = atras[j * w + i];
+            if (de >= 0 && caixa[k]) {
+                const bool borda = de < esc || de >= w - esc || j < esc || j >= h - esc ||
+                                   !caixa[k - esc] || !caixa[k + esc] ||
+                                   !caixa[k - esc * w] || !caixa[k + esc * w];
+                int b = borda ? 100 : std::min(78, 40 + std::max(0, caixa[k] - 104) * 34 / 84);
+                if (j % 2) b = b * 42 / 100;
+                b = b * (!ligado ? 34 : e == PRONTO ? 80 : 100) / 100;
+                if (ligado && abs(j - varre) < 3) b = std::min(100, b + 30);
+                cor = misturar(fundo, luz, b, 100);
+                if (borda && ligado && j % 2 == 0) cor = misturar(cor, FG, 34, 100);
+            }
+            em(i, j) = cor;
+        }
+    }
+    // O emissor no chao.
+    const int m = 15 * esc;
+    g->drawFastHLine(cx - m, chao - 2, 2 * m, misturar(fundo, luz, ligado ? 60 : 30, 100));
+    g->fillRect(cx - m + 4, chao - 1, 2 * m - 8, 2,
+                ligado ? misturar(luz, FG, 45, 100) : misturar(fundo, luz, 50, 100));
+    if (e == PRONTO && ligado)
+        drawPecas(g, cx + 14 * esc, chao - 8 - 22 * esc, 1, VISTO, &luz);
+}
+
+// ---- O que o Pulso e o Holograma dividem: o cabecalho, os limites e o rodape ----
+void drawLimiteProprio(Arduino_Canvas *g, int cx, int cy, const Metric &m, int janela,
+                       const Clock *rel, const char *titulo) {
+    const Tinta &c = tinta();
+    const bool emPe = display::retrato(), holo = g_propria == aj::HOLOGRAMA;
+    const int  R = holo ? (emPe ? 54 : 62) : (emPe ? 52 : 60);
+    const uint16_t cor = !m.known || m.memoria ? MUTED : colorOf(m.level);
+    const int pct = m.known ? std::max(0, std::min(m.pct, 100)) : 0, ritmo = ritmoPct(m, janela);
+    const auto angulo = [](float p) { return (p / 50 - 0.5f) * (float)M_PI; };
+
+    if (holo) {
+        // Cinquenta tracos, acesos ate o gasto; o comprido e o ritmo.
+        const int N = 50, cheio = (pct * N + 50) / 100, marca = ritmo < 0 ? -1 : ritmo * N / 100;
+        for (int j = -R - 1; j <= R + 1; j++)
+            for (int i = -R - 1; i <= R + 1; i++) {
+                const float d = hypotf(i, j);
+                if (d < R - 17 || d > R + 1) continue;
+                const float u = fmodf(atan2f(j, i) / (2 * (float)M_PI) + 1.25f, 1) * N;
+                const int   k = (int)u % N;
+                const float lado = fabsf(u - (int)u - 0.5f) * 2 * (float)M_PI / N * d;
+                const auto  corte = [](float f) { return std::max(0.0f, std::min(1.0f, f)); };
+                const float f = corte(1.75f - lado) * corte(d - (R - (k == marca ? 16 : 11)) + 0.5f) *
+                                corte(R - d + 0.5f);
+                if (f < 0.05f) continue;
+                g->drawPixel(cx + i, cy + j,
+                             misturar(c.fundo, k == marca ? viva(c.texto)
+                                               : k == cheio - 1 ? misturar(cor, FG, 50, 100)
+                                               : k < cheio ? cor : c.trilho, f * 100, 100));
+            }
+    } else {
+        g->fillArc(cx, cy, R, R - 3, 0, 360, c.trilho);
+        if (pct) g->fillArc(cx, cy, R, R - 3, 270, 270 + pct * 3.6f, cor);
+        // A ponta acesa do gasto, e um ponto por dentro onde o ritmo estaria.
+        const int px = cx + lroundf((R - 1.5f) * cosf(angulo(pct)));
+        const int py = cy + lroundf((R - 1.5f) * sinf(angulo(pct)));
+        for (int d = 6; d > 2; d--) g->drawCircle(px, py, d, misturar(c.fundo, cor, 44 - 6 * d, 100));
+        g->fillCircle(px, py, 3, misturar(cor, FG, 70, 100));
+        if (ritmo >= 0)
+            g->fillRect(cx + lroundf((R - 8) * cosf(angulo(ritmo))) - 1,
+                        cy + lroundf((R - 8) * sinf(angulo(ritmo))) - 1, 3, 3, c.fraca);
+    }
+
+    const std::string t = pctText(m);
+    int corpo = holo ? (emPe ? 3 : 4) : (emPe ? 4 : 5);
+    if (t.size() > 3) corpo--;
+    centrar(g, cx, cy - 4 - corpo * 7 / 2, t, cor, corpo);
+    centrar(g, cx, cy + (emPe ? 16 : 23), titulo, c.fraca, 1);
+
+    const std::string prazo = m.known && !m.resets.empty() ? m.resets : "-";
+    const std::string inst  = instanteCurto(g, m, rel, 76);
+    const uint16_t    forte = m.known && !m.memoria ? viva(c.texto) : MUTED;
+    escreverDeja(g, emPe ? cx : -(cx + R + 12), emPe ? cy + R + 24 : cy - 3, prazo, forte);
+    escreverDeja(g, emPe ? cx : -(cx + R + 12), emPe ? cy + R + 42 : cy + 17, inst, c.fraca);
+}
+
+void montarInstrumento(Arduino_Canvas *g, const Status &s, int staleSeconds) {
+    const Tinta &c = tinta();
+    const bool emPe = display::retrato(), holo = g_propria == aj::HOLOGRAMA;
+    const int  W = display::telaW();
+    g->fillScreen(c.fundo);
+    if (s.clock.known) {
+        g->setTextSize(HORA_SZ);
+        escrever(g, W - R_MARG - larguraHora(s.clock), emPe ? 10 : 6, s.clock.hm, viva(c.texto));
+        g->setTextSize(1);
+        const std::string dia = s.clock.weekday + " " + s.clock.date.substr(0, 2);
+        if (!emPe)
+            escrever(g, W - R_MARG - larguraHora(s.clock) - 12 - (int)dia.size() * 6, 20, dia, c.fraca);
+    }
+    if (s.viaSlave) drawSeloVia(g, W - R_MARG - larguraSeloVia(s.tag), 44, s.tag);
+
+    const int cy = emPe ? 116 : 112;
+    drawLimiteProprio(g, emPe ? 86 : 84, cy, s.session, JANELA_5H, &s.clock, "SESSAO");
+    drawLimiteProprio(g, emPe ? 234 : 310, cy, s.week, JANELA_7D, &s.clock, "SEMANA");
+
+    if (s.fableKnown) {
+        const uint16_t cor = s.fableMemoria ? MUTED : colorOf(s.fableLevel);
+        const int y = emPe ? 229 : 190, larg = holo ? 160 : emPe ? 150 : 220, x = (W - larg) / 2;
+        const int ate = larg * std::max(0, std::min(s.fablePct, 100)) / 100;
+        for (int i = 0; holo && i < larg; i += 4)
+            g->fillRect(x + i, y - 2, 2, 5, i < ate ? cor : c.trilho);
+        if (!holo) {
+            g->drawFastHLine(x, y, larg, c.trilho);
+            g->fillRect(x, y - 1, ate, 2, cor);
+        }
+        escrever(g, x - 38, y - 3, "FABLE", c.fraca);
+        escrever(g, x + larg + 8, y - 3, std::to_string(s.fablePct) + "%", cor);
+    }
+
+    const int n = ui::paginas(), y = emPe ? 468 : 311;
+    for (int i = 0; i < n; i++) {
+        const int x = W / 2 + i * 14 - (n - 1) * 7;
+        if (i) g->fillRect(x - 1, y - 1, 3, 3, misturar(c.fraca, c.fundo, 42, 100));
+        else   g->fillCircle(x, y, 3, viva(c.texto));
+    }
+    const std::string aviso = avisoProprio(s, staleSeconds);
+    escrever(g, W - R_MARG - (int)aviso.size() * 6, y - 4, aviso, C_YELL);
+}
+
+void animarInstrumento(Arduino_Canvas *g, const Status &s) {
+    const Tinta &c = tinta();
+    const bool emPe = display::retrato(), holo = g_propria == aj::HOLOGRAMA;
+    const int  W = display::telaW(), yNome = emPe ? 18 : 14;
+    tirarEnfeites(g);
+    g->fillRect(R_MARG, yNome, NOME_LEN * 12 + 10, 16, c.fundo);
+    const uint16_t cNome = holo ? viva(c.texto) : LARANJA;
+    g->setTextSize(2);
+    escrever(g, R_MARG, yNome, std::string(NOME_PAINEL, g_nomeLetras), cNome);
+    g->setTextSize(1);
+    if (g_nomeCursor) g->fillRect(R_MARG + 1 + g_nomeLetras * 12, yNome, 7, 14, cNome);
+
+    // No Holograma, um arco fino da a volta por fora de cada medidor.
+    uint16_t *fb = g->getFramebuffer();
+    for (int k = 0; holo && !g_stale && k < 240; k++) {
+        const int   qual = k / 120, r = emPe ? 59 : 67;
+        const float a = (millis() % 9000 / 9000.0f * 2 * (float)M_PI + k % 120 * 1.1f / 120) *
+                        (qual ? -1 : 1);
+        enfeitar(fb, lroundf((emPe ? qual ? 234 : 86 : qual ? 310 : 84) + r * cosf(a)),
+                 lroundf((emPe ? 116 : 112) + r * sinf(a)),
+                 misturar(c.fundo, c.texto, k % 120 * 3 / 4, 100), c.fundo);
+    }
+
+    const Lugares l(s);
+    if (l.onde.empty()) return;
+    const int topo = l.onde[0].y - 1, filas = l.onde.back().y > l.onde[0].y ? 2 : 1;
+    g->fillRect(0, topo, W, l.onde.back().y + l.onde.back().h - topo, c.fundo);
+    const int corre = millis() % 4200 * ((W + 60) * filas) / 4200;
+    for (size_t i = 0; i < l.onde.size(); i++) {
+        const Alvo &v = l.onde[i];
+        const int cx = v.x + v.w / 2, esc = v.w >= 70 ? 2 : 1, chao = v.y + (holo ? 54 : 50);
+        if (i >= l.quem.size()) {
+            centrar(g, cx, chao - 16, "+" + std::to_string(l.sobra), viva(c.texto), 2);
+            centrar(g, cx, chao + 14, "agentes", c.fraca, 1);
+            continue;
+        }
+        const Agent &a = s.agents[l.quem[i]];
+        const Estado e = estadoDe(a);
+        if (holo) {
+            drawHolograma(g, cx, chao, esc, a, e, c.fundo);
+        } else {
+            const bool passo = !g_stale && millis() / (e == RODA ? 300 : 550) % 2;
+            drawPulso(g, v, chao, e, g_stale ? -1 : R_MARG + corre - (v.y > l.onde[0].y) * (W + 60));
+            drawBicho(g, cx - 16 * esc, chao - 22 * esc + lroundf(pulsoEm(v, e, cx) * 0.8f), esc,
+                      a, e, passo);
+        }
+        drawRotulo(g, v, chao + (holo ? 10 : 14), a, e);
+    }
+}
+
+// ---- A Matriz LED ----
+// Uma grade de LEDs de 3x3 a cada 4 px. `fixos` e o que o desenho completo acendeu, `leds`
+// o quadro de agora e `naTela` o que ja foi pintado: so o LED que mudou custa.
+struct Matriz {
+    std::vector<uint16_t> fixos, leds, naTela;
+    int w = 0, h = 0;
+} g_led;
+const uint16_t LED_OFF    = RGB565(24, 24, 32);
+const uint16_t SEM_LED    = 0x0001;      // debaixo de um rotulo a placa e lisa
+
+void acender(int x, int y, uint16_t cor) {
+    if (x < 0 || x >= g_led.w || y < 0 || y >= g_led.h) return;
+    uint16_t &p = g_led.leds[y * g_led.w + x];
+    if (p != SEM_LED) p = cor;
+}
+
+void pintarLed(Arduino_Canvas *g, int px, int py, uint16_t cor) {
+    const uint16_t fundo = TINTAS[aj::MATRIZ - aj::PULSO].fundo;
+    if (cor == SEM_LED) { g->fillRect(px, py, 3, 3, fundo); return; }
+    const uint16_t canto = misturar(cor, fundo, 38, 100);
+    g->fillRect(px, py, 3, 3, canto);
+    g->drawFastHLine(px, py + 1, 3, cor);
+    g->drawFastVLine(px + 1, py, 3, cor);
+}
+
+// As letras de 5x7 da fonte da placa que aparecem em LED, uma coluna por byte.
+void ledTexto(int x, int y, const std::string &t, uint16_t cor) {
+    static const char LETRAS[] = "0123456789%-CLAUDINHO";
+    static const uint8_t COLUNAS[][5] = {
+        {0x3E, 0x51, 0x49, 0x45, 0x3E}, {0x00, 0x42, 0x7F, 0x40, 0x00},
+        {0x72, 0x49, 0x49, 0x49, 0x46}, {0x21, 0x41, 0x49, 0x4D, 0x33},
+        {0x18, 0x14, 0x12, 0x7F, 0x10}, {0x27, 0x45, 0x45, 0x45, 0x39},
+        {0x3C, 0x4A, 0x49, 0x49, 0x31}, {0x41, 0x21, 0x11, 0x09, 0x07},
+        {0x36, 0x49, 0x49, 0x49, 0x36}, {0x46, 0x49, 0x49, 0x29, 0x1E},
+        {0x23, 0x13, 0x08, 0x64, 0x62}, {0x08, 0x08, 0x08, 0x08, 0x08},
+        {0x3E, 0x41, 0x41, 0x41, 0x22}, {0x7F, 0x40, 0x40, 0x40, 0x40},
+        {0x7C, 0x12, 0x11, 0x12, 0x7C}, {0x3F, 0x40, 0x40, 0x40, 0x3F},
+        {0x7F, 0x41, 0x41, 0x41, 0x3E}, {0x00, 0x41, 0x7F, 0x41, 0x00},
+        {0x7F, 0x04, 0x08, 0x10, 0x7F}, {0x7F, 0x08, 0x08, 0x08, 0x7F},
+        {0x3E, 0x41, 0x41, 0x41, 0x3E}};
+    for (char c : t) {
+        const char *p = strchr(LETRAS, c);
+        for (int k = 0; p && *p && k < 35; k++)
+            if (COLUNAS[p - LETRAS][k / 7] >> k % 7 & 1) acender(x + k / 7, y + k % 7, cor);
+        x += 6;
+    }
+}
+
+// O nome em pe, em 3x5: e o que cabe ao lado da hora.
+void ledNome(int x, int y, int letras, uint16_t cor) {
+    static const uint16_t L[] = {074447, 044447, 025755, 055557, 065556,
+                                 072227, 065555, 055755, 075557};
+    for (int n = 0; n < letras; n++)
+        for (int k = 0; k < 15; k++)
+            if (L[n] >> (14 - k) & 1) acender(x + 4 * n + k % 3, y + k / 3, cor);
+}
+
+// Os prazos e os tempos, em algarismos de 3x7; o 'm' tem 5 de largura.
+int ledLargura(const std::string &t) {
+    return (int)t.size() * 4 - 1 + 2 * (t.find('m') != std::string::npos);
+}
+void ledNumero(int cx, int y, const std::string &t, uint16_t cor) {
+    // Um digito octal por linha, de cima para baixo.
+    static const char     SINAIS[] = "0123456789hds-+";
+    static const uint32_t LINHAS[] = {07555557, 02622227, 07117447, 07117117, 05557111,
+                                      07447117, 07447557, 07112222, 07557557, 07557117,
+                                      04447555, 01117557, 00074717, 00007000, 00027200};
+    static const uint8_t  EME[] = {0, 0, 0, 26, 21, 21, 21};
+    int x = cx - ledLargura(t) / 2;
+    for (char c : t) {
+        const int   w = c == 'm' ? 5 : 3;
+        const char *p = strchr(SINAIS, c);
+        for (int j = 0; j < 7; j++) {
+            const int linha = c == 'm' ? EME[j] : p && *p ? LINHAS[p - SINAIS] >> 3 * (6 - j) & 7 : 0;
+            for (int i = 0; i < w; i++)
+                if (linha >> (w - 1 - i) & 1) acender(x + i, y + j, cor);
+        }
+        x += w + 1;
+    }
+}
+
+// O bicho em 16x11 LEDs: '#' aceso, '-' olho. Quem nao tem bicho e um disco.
+bool ledDoBicho(const Agent &a, Estado e, bool passo, int i, int j) {
+    static const char *CLAUDE_LED[] = {
+        "..############..", "..############..", "..##-######-##..", "..##-######-##..",
+        "################", "################", "..############..", "..############..",
+        "...#.#....#.#...", "...#.#....#.#...", "...#.#....#.#..."};
+    static const char *PI_LED[] = {
+        ".##############.", "################", "####-######-####", "####-######-####",
+        ".##############.", "....##....##....", "....##....##....", "....##....##....",
+        "....##....##....", "....##....##....", "....##....###..."};
+    static const char *DORME_LED[] = {
+        "...##########...", "..############..", ".##############.", ".##--######--##.",
+        "################", "################", ".##############."};
+    const bool pi = a.agent == "pi";
+    if (!pi && !ehClaude(a)) return (i - 8) * (i - 8) + (j - 5) * (j - 5) < 18;
+    if (e == PARADO) return j >= 4 && DORME_LED[j - 4][i] == '#';
+    if (e == ESPERA && !pi && i > 13) return j >= !passo && j < 5;       // o braco no ar
+    if (e == RODA && j == 10 && (pi ? (i < 8) == passo : (i == 3 || i == 10) == passo)) return false;
+    const char c = (pi ? PI_LED : CLAUDE_LED)[j][i];
+    return c == '#' || (c == '-' && e == PRONTO && j == 2);
+}
+
+struct Impresso { int cx, y; std::string t; uint16_t cor; bool negrito; };
+
+// O nome, a hora e os agentes, por cima dos fixos; e uma coluna mais clara correndo a grade.
+void animarMatriz(Arduino_Canvas *g, const Status &s) {
+    const Tinta &c = tinta();
+    const bool emPe = display::retrato();
+    g_led.leds = g_led.fixos;
+    if (emPe) ledNome(4, 5, g_nomeLetras, LARANJA);
+    else      ledTexto(4, 2, std::string(NOME_PAINEL, g_nomeLetras), LARANJA);
+    for (int y : {emPe ? 6 : 4, emPe ? 9 : 7})
+        if (s.clock.known && millis() / 500 % 2) acender(g_led.w - 20, y, viva(FG));
+
+    const Lugares l(s);
+    for (size_t i = 0; i < l.onde.size(); i++) {
+        const Alvo &v = l.onde[i];
+        const int cx = (v.x + v.w / 2 + 2) / 4, y = (v.y + 2) / 4 + (emPe ? 2 : 0);
+        if (i >= l.quem.size()) {
+            ledNumero(cx, y + 4, "+" + std::to_string(l.sobra), viva(FG));
+            continue;
+        }
+        const Agent &a = s.agents[l.quem[i]];
+        const Estado e = estadoDe(a);
+        const bool   passo = !g_stale && millis() / (e == RODA ? 300 : 550) % 2;
+        const uint16_t luz = luzDe(e), apagada = misturar(luz, c.fundo, 32, 100);
+        const uint16_t cor = e == PARADO ? apagada : e == ESPERA && passo ? misturar(luz, FG, 34, 100) : luz;
+        // No lugar estreito ele fica sem os bracos, que encostariam no vizinho.
+        const int larg = v.w >= 72 ? 16 : 12, corte = (16 - larg) / 2;
+        for (int k = 0; k < 16 * 11; k++)
+            if (k % 16 >= corte && k % 16 < 16 - corte && ledDoBicho(a, e, passo, k % 16, k / 16))
+                acender(cx - 8 + k % 16, y + k / 16, cor);
+        const int ate  = a.hasContext ? (larg * std::min(a.contextPct, 100) + 50) / 100 : 0;
+        for (int k = 0; k < larg; k++)
+            acender(cx - larg / 2 + k, y + 12, k < ate ? (e == PARADO ? apagada : luz) : c.trilho);
+        std::string t = tempoDe(a, e);
+        const size_t letra = t.find_first_of("hm");
+        if (letra != std::string::npos && ledLargura(t) > v.w / 4 - 4) t.resize(letra + 1);
+        ledNumero(cx, y + 18, t, e == PARADO ? apagada : e == PRONTO ? luz : viva(FG));
+    }
+
+    const int coluna = millis() / 38 % (g_led.w + 50);
+    for (int k = 0; !g_stale && k < g_led.h * 3; k++) {
+        const int x = coluna - k % 3, y = k / 3;
+        if (x >= 0 && x < g_led.w && g_led.leds[y * g_led.w + x] == LED_OFF)
+            acender(x, y, misturar(LED_OFF, RGB565(92, 104, 132), 60 - k % 3 * 18, 100));
+    }
+    for (int k = 0; k < g_led.w * g_led.h; k++) {
+        if (g_led.leds[k] == g_led.naTela[k]) continue;
+        g_led.naTela[k] = g_led.leds[k];
+        pintarLed(g, k % g_led.w * 4, k / g_led.w * 4, g_led.leds[k]);
+    }
+}
+
+void montarMatriz(Arduino_Canvas *g, const Status &s, int staleSeconds) {
+    const Tinta &c = tinta();
+    const bool emPe = display::retrato();
+    const int  W = display::telaW(), H = display::telaH();
+    g->fillScreen(c.fundo);
+    g_led.w = W / 4; g_led.h = H / 4;
+    g_led.leds.assign(g_led.w * g_led.h, LED_OFF);
+    g_led.naTela.assign(g_led.w * g_led.h, SEM_LED);
+
+    // O que e pequeno e texto impresso, e onde ele esta nao ha LED.
+    std::vector<Impresso> textos;
+    const auto imprimir = [&](int cx, int y, const std::string &t, uint16_t cor, bool negrito) {
+        if (t.empty()) return;
+        const int w = (int)t.size() * (negrito ? 7 : 6), x = cx - w / 2;
+        textos.push_back({x, y, t, cor, negrito});
+        for (int j = y / 4; j < y / 4 + 3; j++)
+            for (int i = (x - 3) / 4; i <= (x + w + 1) / 4; i++) acender(i, j, SEM_LED);
+    };
+
+    if (s.clock.known && s.clock.hm.size() == 5) {
+        ledTexto(g_led.w - 34, emPe ? 4 : 2, s.clock.hm.substr(0, 2), viva(FG));
+        ledTexto(g_led.w - 16, emPe ? 4 : 2, s.clock.hm.substr(3), viva(FG));
+        if (!emPe)
+            imprimir(288, 20, s.clock.weekday + " " + s.clock.date.substr(0, 2), c.fraca, false);
+    }
+    for (int q = 0; q < 2; q++) {
+        const Metric &m = q ? s.week : s.session;
+        const int cx = emPe ? (q ? 59 : 20) : (q ? 76 : 18), R = 14, cy = 28;
+        const uint16_t cor = !m.known || m.memoria ? MUTED : colorOf(m.level);
+        const int ritmo = ritmoPct(m, q ? JANELA_7D : JANELA_5H);
+        for (int j = -R; j <= R; j++)
+            for (int i = -R; i <= R; i++) {
+                const float d = hypotf(i, j);
+                if (d > R + 0.3f || d < R - 2.4f) continue;
+                const float p = fmodf(atan2f(j, i) / (float)M_PI * 50 + 125, 100);
+                acender(cx + i, cy + j, m.known && p < m.pct ? cor
+                                        : p < ritmo ? misturar(LED_OFF, cor, 34, 100) : c.trilho);
+            }
+        const std::string pct = pctText(m);
+        ledTexto(cx - ((int)pct.size() * 6 - 1) / 2, cy - 3, pct, cor);
+        const std::string prazo = m.known && !m.resets.empty() ? m.resets : "-";
+        const std::string inst = instanteCurto(g, m, &s.clock, 60), nome = q ? "SEMANA" : "SESSAO";
+        const uint16_t forte = m.known && !m.memoria ? viva(FG) : MUTED;
+        if (emPe) {
+            imprimir(cx * 4 + 2, (cy + R + 2) * 4, nome, c.fraca, false);
+            ledNumero(cx, cy + R + 6, prazo, forte);
+        } else {
+            const int x = cx + R + 3;
+            imprimir(x * 4 + 1 + (int)nome.size() * 3, (cy - 8) * 4, nome, c.fraca, false);
+            ledNumero(x + ledLargura(prazo) / 2, cy - 3, prazo, forte);
+            imprimir(x * 4 + 1 + (int)inst.size() * 3, (cy + 6) * 4, inst, c.fraca, false);
+        }
+    }
+    if (s.fableKnown) {
+        const int y = emPe ? 58 : 47, larg = emPe ? 40 : 60, x = (g_led.w - larg) / 2;
+        const uint16_t cor = s.fableMemoria ? MUTED : colorOf(s.fableLevel);
+        for (int k = 0; k < larg; k++) acender(x + k, y, k * 100 < s.fablePct * larg ? cor : c.trilho);
+        imprimir((x - 5) * 4 - 4, y * 4 - 4, "FABLE", c.fraca, false);
+        imprimir((x + larg + 4) * 4, y * 4 - 4, std::to_string(s.fablePct) + "%", cor, false);
+    }
+    const int n = ui::paginas();
+    for (int k = 0; k < n; k++)
+        acender((g_led.w - 2 * n + 1) / 2 + 2 * k, g_led.h - 2,
+                k ? RGB565(66, 72, 88) : viva(RGB565(255, 196, 92)));
+    const std::string aviso = avisoProprio(s, staleSeconds);
+    imprimir(W - R_MARG - (int)aviso.size() * 3, H - 12, aviso, C_YELL, false);
+
+    const Lugares l(s);
+    for (size_t i = 0; i < l.onde.size(); i++) {
+        const Alvo &v = l.onde[i];
+        const int y = ((v.y + 2) / 4 + (emPe ? 2 : 0) + 14) * 4;
+        if (i >= l.quem.size()) { imprimir(v.x + v.w / 2, y, "AGENTES", c.fraca, false); continue; }
+        const Agent &a = s.agents[l.quem[i]];
+        std::string nome = a.repo.empty() ? "-" : a.repo.substr(0, (v.w - 6) / 7);
+        for (char &k : nome) k = toupper((unsigned char)k);
+        imprimir(v.x + v.w / 2, y, nome,
+                 viva(a.novo ? LARANJA : deFora(a) ? RGB565(190, 166, 240)
+                      : estadoDe(a) == PARADO ? RGB565(140, 148, 166) : FG), true);
+    }
+    g_led.fixos = g_led.leds;
+    animarMatriz(g, s);
+    for (const Impresso &o : textos)
+        if (o.negrito) escreverNegrito(g, o.cx, o.y + 2, o.t, o.cor);
+        else           escrever(g, o.cx, o.y + 2, o.t, o.cor);
+}
+
+void animarPropria(Arduino_Canvas *g, const Status &s) {
+    g->setTextSize(1);
+    if (g_propria == aj::MATRIZ) animarMatriz(g, s);
+    else                         animarInstrumento(g, s);
+}
+
+void drawPropria(Arduino_Canvas *g, const Status &s, int tema, int staleSeconds) {
+    g_propria = tema;
+    g->setTextSize(1);
+    if (tema == aj::MATRIZ) { montarMatriz(g, s, staleSeconds); return; }
+    montarInstrumento(g, s, staleSeconds);
+    animarInstrumento(g, s);
+}
+
+// A amostra de um deles no menu de temas: o bicho rodando, na caixa `q` ate `chao`.
+void drawAmostraPropria(Arduino_Canvas *g, const Alvo &q, int chao, int tema, const Agent &a) {
+    g_propria = tema;
+    g->fillRoundRect(q.x, q.y, q.w, q.h, 5, tinta().fundo);
+    const int cx = q.x + q.w / 2, y = q.y + chao;
+    if (tema == aj::PULSO) {
+        const Alvo v{q.x + 8, q.y, q.w - 16, q.h};
+        drawPulso(g, v, y - 4, RODA, v.x + v.w * 3 / 4);
+        drawBicho(g, cx - 32, y - 48, 2, a, RODA, false);
+    } else if (tema == aj::HOLOGRAMA) {
+        drawHolograma(g, cx, y - 2, 2, a, RODA, tinta().fundo);
+    } else {
+        for (int k = 0; k < (q.w - 8) / 4 * ((chao - 4) / 4); k++) {
+            const int i = k % ((q.w - 8) / 4), j = k / ((q.w - 8) / 4);
+            const int bi = i - (q.w - 8) / 8 + 8, bj = j - (chao - 4) / 4 + 13;
+            pintarLed(g, q.x + 4 + i * 4, q.y + 4 + j * 4,
+                      bi >= 0 && bi < 16 && bj >= 0 && bj < 11 && ledDoBicho(a, RODA, false, bi, bj)
+                          ? luzDe(RODA) : LED_OFF);
+        }
+    }
+    g_propria = 0;
+}
+
 void drawRetratoNova(Arduino_Canvas *g, const Status &s, int staleSeconds,
                      int opcaoArmada) {
     g->fillScreen(BG);
+    if (!s.bloqueio.known) drawCena(g);
     drawHeaderRetrato(g, s, staleSeconds, Canto::Nome);
     drawTurmaRetrato(g, true);
     drawMonte(g, R_MARG, R_HDR_LINHA, R_CARD_W, 2);
     drawMonte(g, R_MARG, R_TOPO_FIM, R_CARD_W, 2);
-    if (g_natal) drawVaral(g, R_TOPO_FIM + 1, false);
+    drawVaral(g, R_TOPO_FIM + 1, false);
 
     if (!s.online && s.agents.empty() && !s.doCache) {
         g->setTextColor(MUTED);
@@ -3920,7 +5017,7 @@ void drawRetratoNova(Arduino_Canvas *g, const Status &s, int staleSeconds,
         drawFableRetrato(g, s);
         drawSessoes(g, s);
         drawRodapeRetrato(g, s, 0, staleSeconds);
-        drawNatal(g, s);
+        drawEnfeites(g, s);
         return;
     }
 
@@ -3995,7 +5092,9 @@ void marcarMotivo(const char *v) { if (v) g_motivo = v; }
 void duasFontes(bool v) { g_duasFontes = v; }
 
 void fila(bool v)    { g_fila = v; }
-void ajustes(bool v) { g_ajustes = v; }
+void ajustes(bool v) { g_ajustes = v; g_temas = false; }
+void menuDeTemas()   { g_temas = true; }
+void tema(int v)     { g_escolha = v; }
 void noite(bool v)   { g_noite = v; g_noiteVisto.clear(); }
 
 int paginas() { return display::retrato() ? PAGINAS_EM_PE : PAGINAS_DEITADO; }
@@ -4470,6 +5569,8 @@ void drawAnelDeitado(Arduino_Canvas *g, int cx, int txtX, const char *titulo,
         }
     }
 
+    drawIris(g, cx, L_ANEL_CY, L_ANEL_R2);
+
     // O INSTANTE E ESCOLHIDO ANTES DE A FONTE MUDAR, e a ordem e o conserto:
     // a cascata dele mede com `larguraDejaVu`, que devolve o canvas a fonte
     // EMBUTIDA no fim. Chamada no meio do bloco da DejaVu, ela derrubava a
@@ -4523,7 +5624,7 @@ void drawAnelDeitado(Arduino_Canvas *g, int cx, int txtX, const char *titulo,
         g->print(inst.c_str());
     }
     g->setFont();
-    drawNeveNoAnel(g, cx, L_ANEL_CY, L_ANEL_R1);
+    drawCapaDoAnel(g, cx, L_ANEL_CY, L_ANEL_R1, L_ANEL_R2);
 }
 
 // A FOLHINHA: o dia da semana numa faixa laranja e o dia do mes grande
@@ -4742,7 +5843,10 @@ void drawDeitadaNova(Arduino_Canvas *g, const Status &s, int staleSeconds,
                      int opcaoArmada) {
     g->fillScreen(BG);
     // Antes do cabecalho: o selo VIA passa na frente do varal.
-    if (g_natal && !s.bloqueio.known) drawVaral(g, L_HDR_H + 1, false);
+    if (!s.bloqueio.known) {
+        drawCena(g);
+        drawVaral(g, L_HDR_H + 1, false);
+    }
     drawHeaderDeitado(g, s, staleSeconds);
     drawMonte(g, L_MARG, L_HDR_H, SCREEN_W - L_MARG * 2, 2);
     if (s.clock.known) drawMonte(g, xFolhinha(s) + 2, 5, FOLHA_W - 4, 3);
@@ -4776,7 +5880,7 @@ void drawDeitadaNova(Arduino_Canvas *g, const Status &s, int staleSeconds,
     // O rodape e o de toda tela deitada: a turma, as bolinhas e a idade do
     // dado vem dele.
     drawFooter(g, s, 0, staleSeconds);
-    drawNatal(g, s);
+    drawEnfeites(g, s);
 }
 
 // ---- A FILA DE ATENCAO (a primeira tela deitada, arrastada para cima) ----
@@ -5020,7 +6124,15 @@ void drawStatus(const Status &s, int page, const std::string &selectedId,
                 int opcaoArmada, bool telaToken, const char *telaReset,
                 bool telaOffline) {
     g_stale = staleSeconds > 0;
-    g_natal = ehNatal(s.clock);
+    g_doDia = aj::temaEmCena(aj::AUTO, s.clock);
+    const int tema = aj::temaEmCena(g_escolha, s.clock);
+    g_tema    = aj::telaPropria(tema) ? aj::NORMAL : tema;
+    g_propria = 0;
+    // A pergunta, a fila e o aviso de servidor fora continuam na tela de sempre.
+    const bool propria = aj::telaPropria(tema) && page == 0 && !s.bloqueio.known &&
+                         (display::retrato() || !g_fila) &&
+                         (s.online || !s.agents.empty() || s.doCache);
+    g_iris.clear();
     g_neva  = false;             // so o fim da tela nova religa
     g_enfeites.clear();
     Arduino_Canvas *g = display::canvas();
@@ -5045,6 +6157,8 @@ void drawStatus(const Status &s, int page, const std::string &selectedId,
             // da principal ja sabe desenha-las e sai antes de tudo.
             drawRetrato(g, s, staleSeconds, opcaoArmada, telaToken, telaReset,
                         telaOffline);
+        } else if (propria) {
+            drawPropria(g, s, tema, staleSeconds);
         } else if (page == 0) {
             drawRetratoNova(g, s, staleSeconds, opcaoArmada);
         } else if (page == 1) {
@@ -5114,8 +6228,9 @@ void drawStatus(const Status &s, int page, const std::string &selectedId,
     // inteira por conta propria — com o MESMO cabecalho e o mesmo rodape das
     // outras paginas —, entao ela sai antes do caminho comum.
     if (page == 0) {
-        if (g_fila) drawFilaDeitada(g, s, staleSeconds, opcaoArmada);
-        else        drawDeitadaNova(g, s, staleSeconds, opcaoArmada);
+        if (propria)     drawPropria(g, s, tema, staleSeconds);
+        else if (g_fila) drawFilaDeitada(g, s, staleSeconds, opcaoArmada);
+        else             drawDeitadaNova(g, s, staleSeconds, opcaoArmada);
         enviarQuadro(g);
         return;
     }
@@ -5196,7 +6311,13 @@ void redrawAnimacao(const Status &s, int staleSeconds,
                     const QuadroAnimacao &q) {
     g_stale = staleSeconds > 0;
     Arduino_Canvas *g = display::canvas();
-    // A neve cai na tela inteira, e com ela o envio e sempre o quadro todo.
+    if (g_propria) {             // ela se anima inteira, e o que se mexe vai de ponta a ponta
+        if (!q.palco) return;
+        animarPropria(g, s);
+        display::flushPrefix(PANEL_H);
+        return;
+    }
+    // O enfeite e da tela inteira, e com ele o envio e sempre o quadro todo.
     const bool neva = q.palco && g_neva;
     if (q.palco) tirarEnfeites(g);
     std::vector<Fundo> fundos;
@@ -5287,6 +6408,12 @@ int agentIndexAt(const Status &s, int x, int y) {
 
 int cartaoSessaoRetratoAt(const Status &s, int x, int y) {
     if (!display::retrato() || s.bloqueio.known) return -1;
+    if (g_propria) {
+        const Lugares l(s);
+        for (size_t i = 0; i < l.quem.size(); i++)
+            if (dentro(l.onde[i], x, y)) return l.quem[i];
+        return -1;
+    }
     const Bairro b(s, true);
     for (size_t i = 0; i < b.quem.size(); i++)
         if (dentro(b.geo.lotes[i], x, y)) return b.quem[i];
@@ -5390,7 +6517,7 @@ bool cabecalhoAt(int x, int y) {
 // turma comeca 54 px abaixo dele.
 bool turmaAt(int x, int y, int page) {
     const int w = clawd::crewW(), h = clawd::crewH();
-    if (w <= 0 || h <= 0) return false;
+    if (w <= 0 || h <= 0 || g_propria) return false;
 
     // Nas paginas de bicho grande a fileira nao e desenhada, e um toque ali
     // pertence ao que estiver no lugar dela.
@@ -5419,8 +6546,8 @@ bool turmaAt(int x, int y, int page) {
 // existe, e o nome da janela esta escrito no miolo do anel. E dele que o pedido
 // nasceu — a placa liga deitada, e as duas telas de bicho nunca apareciam.
 bool pctSemanaAt(int x, int y) {
-    return dentro(display::retrato() ? alvoPctSemana() : alvoAnelSemanaDeitado(),
-                  x, y);
+    return dentro(!display::retrato() ? alvoAnelSemanaDeitado()
+                  : g_propria ? alvoAnelProprio(1) : alvoPctSemana(), x, y);
 }
 
 // O gemeo do de cima, na faixa da SESSAO: ele ensaia a tela de RESET. Os dois
@@ -5431,8 +6558,8 @@ bool pctSemanaAt(int x, int y) {
 // (ver Acao::AbrirOffline). A tela de reset, que e o ensaio em pe, continua sem
 // versao deitada — nao ha o que abrir la.
 bool pctSessaoAt(int x, int y) {
-    return dentro(display::retrato() ? alvoPctSessao() : alvoAnelSessaoDeitado(),
-                  x, y);
+    return dentro(!display::retrato() ? alvoAnelSessaoDeitado()
+                  : g_propria ? alvoAnelProprio(0) : alvoPctSessao(), x, y);
 }
 
 // Versao da P0: sem selecao, mede pela geometria da pergunta em tela cheia.
@@ -5777,7 +6904,49 @@ void drawBotaoAjuste(Arduino_Canvas *g, int id, const char *rotulo,
 
 void valoresAjustes(const ValoresAjustes &v) { g_valores = v; }
 
+// O menu de temas: um lote por tema, desenhado com ele, e aceso o que esta escolhido.
+void drawTemas(Arduino_Canvas *g) {
+    const int emCena = g_tema, propria = g_propria;
+    g->fillScreen(BG);
+    g->setTextSize(2);
+    escrever(g, R_MARG, 10, "TEMA", FG);
+    g->setTextSize(1);
+    const std::string volta = "para cima fecha";
+    escrever(g, display::telaW() - R_MARG - (int)volta.size() * 6, 14, volta, MUTED);
+    Agent a;
+    a.agent = "claude";
+    for (int k = 0; k < aj::TEMAS_TELA; k++) {
+        const bool aceso = k == g_escolha;
+        const Tema &t = TEMAS[aceso ? RODA : PARADO];
+        const Alvo q = aj::quadroDoTema(k, display::retrato());
+        Lote l(q, q.x, 2);
+        l.wRua   = q.w;
+        l.larga  = false;
+        l.chao   = q.h - 22;
+        l.topo   = 9;
+        l.poste  = q.w - 34;
+        l.bicho  = l.poste - 74;
+        if (aj::telaPropria(k)) {
+            g_tema = aj::NORMAL;
+            drawAmostraPropria(g, q, l.chao, k, a);
+            if (aceso) g->drawRoundRect(q.x, q.y, q.w, q.h, 5, t.lampada);
+        } else {
+            g_tema = k == aj::AUTO ? g_doDia : k;
+            Fundo(l, t, aceso ? 100 : 0).pintar(g, 0, 0, q.w, q.h);
+            drawLua(g, q.x + q.w - 15, q.y + 12, 7);
+            drawPoste(g, l, t, aceso, aceso);
+            drawBicho(g, l.x + l.bicho, l.y + l.chao - 44, 2, a, RODA, false);
+            drawMonte(g, l.x + 2, l.y + l.chao, l.w - 4, 2);
+        }
+        drawPlaca(g, l, k == aj::AUTO ? "Auto pela data" : aj::nomeDoTema(k),
+                  aceso ? RGB565(12, 8, 10) : FG, t.borda, aceso ? &t : nullptr, false);
+    }
+    g_tema    = emCena;
+    g_propria = propria;
+}
+
 void drawAjustes(Arduino_Canvas *g) {
+    if (g_temas) { drawTemas(g); return; }
     const bool emPe = display::retrato();
     const ValoresAjustes &v = g_valores;
     esmaecerQuadro(g);
@@ -5816,9 +6985,15 @@ void drawAjustes(Arduino_Canvas *g) {
     drawBotaoAjuste(g, ::ajustes::WIFI, "Wi-Fi",
                     ::ajustes::textoDoSinal(v.wifi, v.rssi),
                     ::ajustes::sinalFraco(v.wifi, v.rssi), C_YELL);
+    drawBotaoAjuste(g, ::ajustes::TEMA, "TEMA",
+                    g_escolha == aj::AUTO ? std::string("auto: ") + aj::nomeDoTema(g_doDia)
+                                          : aj::nomeDoTema(g_escolha), false, MUTED);
 }
 
-int ajusteAt(int x, int y) { return ::ajustes::noPonto(x, y, display::retrato()); }
+int ajusteAt(int x, int y) {
+    return g_temas ? aj::temaNoPonto(x, y, display::retrato())
+                   : aj::noPonto(x, y, display::retrato());
+}
 
 // ---- O MODO NOITE ----
 // A maquete F2: fundo preto, a hora grande em laranja e os dois limites.

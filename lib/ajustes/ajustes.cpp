@@ -1,6 +1,6 @@
 #include "ajustes.h"
 #include <cstdlib>
-#include "relogio.h"   // EPOCH_MINIMO: a mesma regra de "a placa sabe que horas sao"
+#include "relogio.h"   // ehNatal e EPOCH_MINIMO: a mesma regra de "a placa sabe que horas sao"
 
 namespace {
 
@@ -23,6 +23,18 @@ int degrauDoBrilho(uint8_t v) {
     for (int d = 1; d < DEGRAUS; d++)
         if (std::abs(v - TABELA[d]) < std::abs(v - TABELA[melhor])) melhor = d;
     return melhor;
+}
+
+const char *nomeDoTema(int t) {
+    static const char *NOMES[TEMAS_TELA] = {
+        "Auto",          "Normal", "Natal",     "Ano novo",  "Olho de brasa",
+        "Vila de papel", "Pulso",  "Holograma", "Matriz LED"};
+    return NOMES[t > AUTO && t < TEMAS_TELA ? t : AUTO];
+}
+
+int temaEmCena(int escolha, const Clock &c) {
+    if (escolha > AUTO && escolha < TEMAS_TELA) return escolha;
+    return ehAnoNovo(c) ? ANO_NOVO : ehNatal(c) ? NATAL : NORMAL;
 }
 
 bool horaDaNoite(long epochLocal) {
@@ -70,7 +82,7 @@ std::string textoDoSinal(bool conectado, int rssi) {
 // de 14 px dentro de um painel de 300.
 
 Alvo painel(bool retrato) {
-    return retrato ? Alvo{10, 0, 300, 320} : Alvo{14, 0, 452, 212};
+    return retrato ? Alvo{10, 0, 300, 390} : Alvo{14, 0, 452, 282};
 }
 
 Alvo quadradoDoDegrau(int d, bool retrato) {
@@ -78,6 +90,7 @@ Alvo quadradoDoDegrau(int d, bool retrato) {
 }
 
 Alvo botao(int id, bool retrato) {
+    if (id == TEMA) return retrato ? Alvo{24, 312, 272, 62} : Alvo{28, 212, 424, 62};
     const int k = id - SOM;
     if (retrato) return Alvo{24 + 140 * (k % 2), 102 + 70 * (k / 2), 132, 62};
     return Alvo{28 + 144 * (k % 3), 72 + 70 * (k / 3), 136, 62};
@@ -91,6 +104,18 @@ int noPonto(int x, int y, bool retrato) {
     }
     for (int id = SOM; id < SOM + BOTOES; id++)
         if (dentro(botao(id, retrato), x, y)) return id;
+    return -1;
+}
+
+Alvo quadroDoTema(int t, bool retrato) {
+    if (!retrato) return Alvo{14 + 153 * (t % 3), 34 + 94 * (t / 3), 146, 88};
+    if (t == AUTO) return Alvo{14, 34, 292, 82};
+    return Alvo{14 + 150 * ((t - 1) % 2), 122 + 88 * ((t - 1) / 2), 142, 82};
+}
+
+int temaNoPonto(int x, int y, bool retrato) {
+    for (int t = 0; t < TEMAS_TELA; t++)
+        if (dentro(quadroDoTema(t, retrato), x, y)) return TEMA_0 + t;
     return -1;
 }
 

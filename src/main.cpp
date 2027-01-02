@@ -576,6 +576,7 @@ void setup() {
     // O degrau escolhido no painel vale sobre o `brightness` do cartao (ver
     // brilhoEscolhido); sem escolha, e o do cartao como sempre foi.
     escolhas = configstore::lerEscolhas();
+    ui::tema(escolhas.tema);
     display::setBrightness(brilhoEscolhido());
 
     // Arquivo ausente ou ilegivel deixa o estado zerado, e isso e proposital:
@@ -713,6 +714,16 @@ void tocarAjuste(int n, uint32_t now) {
         configstore::guardarEscolhas(escolhas);
         return;
     }
+    if (n >= ajustes::TEMA_0) {
+        escolhas.tema = n - ajustes::TEMA_0;
+        configstore::guardarEscolhas(escolhas);
+        ui::tema(escolhas.tema);
+        // A Vila de papel chama a turma do South Park; os outros ficam com a que esta.
+        while (escolhas.tema == ajustes::PAPEL &&
+               strcmp(clawd::temaEmCena(), "south park") && clawd::trocarTema()) {}
+        fecharAjustes();
+        return;
+    }
     switch (n) {
         case ajustes::SOM:
             escolhas.som = !escolhas.som;
@@ -732,6 +743,7 @@ void tocarAjuste(int n, uint32_t now) {
         // Fecha ANTES: a foto e do quadro que estiver no ar quando o pedido
         // voltar no /status, e com o painel aberto ela sairia com ele.
         case ajustes::FOTO: fecharAjustes(); net::pedirFoto(); break;
+        case ajustes::TEMA: ui::menuDeTemas(); break;
         default: break;    // Wi-Fi so informa
     }
 }

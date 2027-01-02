@@ -2,6 +2,7 @@
 #include <cstdint>
 #include <string>
 #include "layout.h"     // Alvo e dentro(): o mesmo retangulo de toque da casa
+#include "status.h"     // Clock
 
 // O PAINEL DE AJUSTES e o MODO NOITE, sem o Arduino.
 //
@@ -11,6 +12,17 @@
 // descobrir e tocando no escuro — aqui, e um teste.
 namespace ajustes {
 
+// ---- O tema da tela nova ----
+// O numero vai para a NVS: tema novo entra no FIM.
+enum TemaTela { AUTO, NORMAL, NATAL, ANO_NOVO, BRASA, PAPEL, PULSO, HOLOGRAMA, MATRIZ };
+const int TEMAS_TELA = 9;
+// Os outros vestem a tela de sempre; estes desenham a primeira tela do zero.
+inline bool telaPropria(int t) { return t >= PULSO; }
+const char *nomeDoTema(int t);        // fora da lista, "Auto"
+// O que desenhar: a escolha, ou o que a data do cabecalho pede em AUTO. A virada do
+// ano ganha do Natal, que a cerca dos dois lados. Nunca devolve AUTO.
+int temaEmCena(int escolha, const Clock &c);
+
 // ---- O que o painel guarda na NVS ----
 struct Escolhas {
     // -1 = o brilho nunca foi escolhido no painel, e vale o do config.json. O
@@ -18,6 +30,7 @@ struct Escolhas {
     int  degrau = -1;
     bool som    = true;
     bool noite  = true;
+    int  tema   = AUTO;
 };
 
 // ---- Brilho em degraus ----
@@ -78,13 +91,15 @@ bool        sinalFraco(bool conectado, int rssi);
 std::string textoDoSinal(bool conectado, int rssi);
 
 // ---- A geometria do painel ----
-// Os ids que ui::ajusteAt devolve. Os degraus sao 0..5; os botoes, 10..15, na
-// ordem em que aparecem (da esquerda para a direita, de cima para baixo).
-const int SOM = 10, NOITE = 11, GIRAR = 12, SILENCIO = 13, FOTO = 14, WIFI = 15;
-const int BOTOES = 6;
+// Os ids que ui::ajusteAt devolve. Os degraus sao 0..5; os botoes, 10..16, na
+// ordem em que aparecem (da esquerda para a direita, de cima para baixo). Os quadros
+// do menu de temas, que o botao TEMA abre, sao TEMA_0 + TemaTela.
+const int SOM = 10, NOITE = 11, GIRAR = 12, SILENCIO = 13, FOTO = 14, WIFI = 15,
+          TEMA = 16, TEMA_0 = 20;
+const int BOTOES = 7;
 
 // O retangulo de cada peca, nas duas orientacoes. Deitado e a maquete F1 (tres
-// colunas); em pe, duas colunas e tres linhas. O DESENHO e o TOQUE saem daqui,
+// colunas); em pe, duas colunas e tres linhas. TEMA toma a ultima linha inteira. O DESENHO e o TOQUE saem daqui,
 // e e isso que impede o alvo de discordar do quadrado.
 Alvo painel(bool retrato);
 Alvo quadradoDoDegrau(int d, bool retrato);
@@ -94,5 +109,10 @@ Alvo botao(int id, bool retrato);
 // -2 e fora do painel (o toque fecha). O degrau aceita um dedo um pouco fora do
 // quadrado: 22 px de altura sao pouco para acertar numa tela de parede.
 int noPonto(int x, int y, bool retrato);
+
+// O menu de temas toma a tela: um quadro por tema, tres colunas deitado e duas em pe,
+// onde o AUTO fica com a primeira linha inteira.
+Alvo quadroDoTema(int t, bool retrato);
+int  temaNoPonto(int x, int y, bool retrato);     // TEMA_0 + tema, ou -1
 
 }  // namespace ajustes

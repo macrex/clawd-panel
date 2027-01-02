@@ -245,3 +245,13 @@ int recuoDaBorda(int i, int n);
 // do relogio a partir do canto de cima a esquerda.
 int  perimetro(int w, int h);
 void pontoDaBorda(int k, int w, int h, int &i, int &j);
+
+// ---- Os temas que desenham a primeira tela do zero (ver ajustes::telaPropria) ----
+// Sem a turma e sem a rua, cada agente tem um lugar largo: uma fila deitado, ate duas em
+// pe. Quem desenha e quem responde ao dedo leem esta mesma conta.
+const int LUGARES_MAX = 8;       // passou disso, o ultimo lugar diz "+N"
+std::vector<Alvo> lugaresDosAgentes(int n, bool emPe);
+
+// O anel da sessao (0) e o da semana (1) em pe, com o prazo embaixo. Deitado eles ficam
+// onde os da tela de sempre estao.
+Alvo alvoAnelProprio(int qual);
